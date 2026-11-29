@@ -71,7 +71,10 @@ function reset() {
   });
   delete f.data.tibberHistoryPriceCache.rows[1].production;
   f.homey.app.dataDiagnostics.record('grid', 'modbus-timeout', f.rows[0].t, f.rows[0].t + 10000);
-  const previousRun = new MemoryLog(f.homey.settings);
+  const previousRun = new MemoryLog(f.homey.settings, Date.now, () => ({}), {
+    heap: () => ({ used_heap_size: 32 * 1024 ** 2 }),
+    resources: () => ({ maxRSS: 112 * 1024 }),
+  });
   previousRun.record('memwarn', { count: 1, limit: 5 });
   f.homey.app.memoryLog = new MemoryLog(f.homey.settings);
   mode = 'normal';
@@ -211,6 +214,10 @@ const server = http.createServer((req, res) => {
       );
       await page.locator('#memoryLogSeries').selectOption('warnings');
       assert.equal(await page.locator('#memoryLogTable tbody tr').count(), 1);
+      assert.match(await page.locator('#memoryLogLast').textContent(), /32 MiB använd heap/);
+      const cells = page.locator('#memoryLogTable tbody td');
+      assert.equal(await cells.nth(2).textContent(), '–');
+      assert.equal(await cells.last().textContent(), '112');
       await page.locator('#memoryLogRun').selectOption({ index: 0 });
       await page.getByText('Inga mätningar för detta urval.').waitFor();
       await page.locator('#memoryLogRefresh').click();
