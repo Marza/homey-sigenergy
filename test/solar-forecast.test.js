@@ -45,7 +45,11 @@ function setup() {
     };
   };
   f.restart = () =>
-    new SolarForecast(settings, { getSlots: () => rows }, { request, clock: () => f.now });
+    new SolarForecast(
+      settings,
+      { getSlots: () => rows, iterateSlots: () => rows },
+      { request, clock: () => f.now },
+    );
   f.model = f.restart();
   return f;
 }
@@ -243,10 +247,10 @@ test('planning uses a current whole-roof forecast, today’s active correction a
   const midnight = Date.parse('2026-11-27T23:00Z');
   m.configure(config);
   await m.refresh();
-  const issue = m.issues().at(-1);
+  const issue = m.archive.state().latest;
   const t = issue.start;
   const active = { at: f.now, start: t, wh: [0, 0, 10, 10, 10] };
-  m.saveIssues([{ ...issue, adjustments: [active, { at: f.now + Q, wh: null }] }]);
+  m.archive.commit([], { ...issue, adjustments: [active, { at: f.now + Q, wh: null }] });
   const read = (now = f.now) => m.planningQuarters(now, midnight);
   const p = read();
   assert.deepEqual(p.get(t), { solarSource: 'adjusted', solarWh: 0 });
@@ -305,7 +309,9 @@ test('a late UTC weather request covers 192 future quarters even across a midnig
   const reloaded = f.restart();
   assert.deepEqual(reloaded.report(archived.at).issue, archived);
   assert.deepEqual(
-    reloaded.issues().map((i) => i.roofs[0].wh.length),
+    [...reloaded.archive.state().past, reloaded.archive.state().latest]
+      .map(reloaded.archive.reader())
+      .map((i) => i.roofs[0].wh.length),
     [96, 192],
   );
 });
@@ -315,13 +321,13 @@ test('second-day gaps and old 24-hour archives never become zero forecasts or ex
     m = f.model;
   m.configure(config);
   await m.refresh();
-  const issued = m.issues().at(-1),
+  const issued = m.archive.state().latest,
     t = issued.start;
   issued.roofs[0].wh[96] = null;
   issued.roofs.forEach((r) => {
     r.wh[97] = 0;
   });
-  m.saveIssues([issued]);
+  m.archive.commit([], issued);
   const weather = f.restart().planningQuarters(f.now, t + 12 * Q);
   assert.equal(weather.has(t + 96 * Q), false);
   assert.deepEqual(weather.get(t + 97 * Q), { solarSource: 'weather', solarWh: 0 });
@@ -331,7 +337,8 @@ test('second-day gaps and old 24-hour archives never become zero forecasts or ex
   assert.equal(report.accuracy.daylight, 94); // First day contains one zero and one gap.
   assert.ok(report.issue.actualWh.every((wh) => wh === null));
   const legacy = { ...issued, roofs: issued.roofs.map((r) => ({ ...r, wh: r.wh.slice(0, 96) })) };
-  m.saveIssues([legacy]);
+  f.storage.delete('solarForecastIndexV2');
+  f.storage.set('solarForecastIssuesV1', [legacy]);
   f.now = issued.at;
   const old = f.restart();
   assert.deepEqual(old.report().issue.roofs, legacy.roofs);
@@ -339,4 +346,77 @@ test('second-day gaps and old 24-hour archives never become zero forecasts or ex
   f.now += H;
   await old.refresh();
   assert.equal(old.planningQuarters(f.now, t + 12 * Q).get(t + 100 * Q)?.solarSource, 'weather');
+});
+
+test('solar migration and publication preserve the committed week on failure and only read cold days on demand', () => {
+  const { SolarArchive } = require('../lib/energy/solar-archive');
+  const { pack } = require('../lib/packed-history');
+  const oldKey = 'solarForecastIssuesV1',
+    root = 'solarForecastIndexV2';
+  const reads = [],
+    writes = [];
+  let fail;
+  const data = new Map(),
+    settings = {
+      get(k) {
+        reads.push(k);
+        return data.get(k);
+      },
+      set(k, v) {
+        if (k === fail) throw Error('interrupted');
+        writes.push(k);
+        data.set(k, v);
+      },
+      getKeys: () => [...data.keys()],
+      unset: (k) => data.delete(k),
+    };
+  const day = 24 * H;
+  const issue = (at) => ({
+    at,
+    start: at + Q,
+    key: 'roofs',
+    source: 'site',
+    roofs: [{ kwp: 2, wh: Array(192).fill(at % 1000) }],
+  });
+  const legacy = [issue(T - day), issue(T), issue(T + H)];
+  data.set(oldKey, pack(legacy));
+  let store = new SolarArchive(settings);
+  fail = root;
+  assert.throws(() => store.state(), /interrupted/);
+  assert.equal(data.get(oldKey).encoding, 'gzip-json-v1');
+  fail = null;
+  store = new SolarArchive(settings);
+  assert.deepEqual(store.state().latest, legacy[2]);
+  store = new SolarArchive(settings);
+  reads.length = 0;
+  const { past, latest } = store.state();
+  assert.deepEqual(reads, [root, oldKey]);
+  writes.length = 0;
+  const revised = { ...latest, adjustments: [{ at: T + H + Q, wh: [0, null] }] };
+  store.commit(past, revised);
+  assert.deepEqual(writes, [root]);
+  const all = () => {
+    const s = new SolarArchive(settings);
+    const { past, latest } = s.state();
+    return [...past.map(s.reader()), latest];
+  };
+  fail = root;
+  assert.throws(() => store.append(issue(T + 2 * H)), /interrupted/);
+  assert.deepEqual(all(), [legacy[0], legacy[1], revised]);
+  fail = null;
+  store.append(issue(T + 2 * H));
+  assert.deepEqual(
+    all().map((i) => i.at),
+    [...legacy.map((i) => i.at), T + 2 * H],
+  );
+  assert.deepEqual(all()[2].adjustments, revised.adjustments);
+  assert.equal(all()[2].roofs[0].wh.length, 96);
+  const reader = store.reader();
+  reads.length = 0;
+  reader(store.state().past[1]);
+  reader(store.state().past[2]);
+  assert.equal(reads.length, 1);
+  store.append(issue(T + 9 * day));
+  assert.deepEqual(all(), [issue(T + 9 * day)]);
+  assert.deepEqual([...data.keys()], [root]);
 });

@@ -234,3 +234,36 @@ test('monthly demand streams only matching Stockholm days with the same result a
     );
   }
 });
+
+test('forecast range decodes one Stockholm day at a time and preserves shared household counters', () => {
+  const start = Date.parse('2026-10-24T22:00:00Z'); // Start of the 25-hour Stockholm day
+  const f = fixture(start);
+  for (const t of [start - Q, start, start + Q, start + 99 * Q, start + 100 * Q]) {
+    f.append(t);
+    f.flush();
+  }
+  const all = f.store.read();
+  const first = all.slots.find((r) => r.t === start);
+  first.householdWh = 0;
+  first.householdCoverageMs = Q;
+  first.meterFlow = { output: [0, 0, 0, 0, 0], ms: Q };
+  f.store.settings.archive.write(
+    {
+      ...all,
+      revision: all.revision + 1,
+      slots: all.slots.map((r) =>
+        r === first ? { t: start, householdFromFlow: true, meterFlow: first.meterFlow } : r,
+      ),
+    },
+    all.slots,
+  );
+  const expected = f.store.getSlots(start, start + 101 * Q);
+  f.reads.length = 0;
+  const stream = f.store.iterateSlots(start, start + 101 * Q);
+  const one = stream.next().value;
+  assert.equal(one.householdWh, 0);
+  assert.equal(one.householdCoverageMs, Q);
+  assert.equal(f.reads.filter((k) => k.startsWith('quarterDay-')).length, 1);
+  assert.deepEqual([one, ...stream], expected);
+  assert.equal(f.reads.filter((k) => k.startsWith('quarterDay-')).length, 1); // final quarter is open
+});
