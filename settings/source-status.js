@@ -82,8 +82,18 @@
       };
     return { ...result, status: 'ok', usable: true };
   }
+  function plantStatus(values, now) {
+    const plant = values.sourceConfig?.sigenergy || { configured: false, enabled: false };
+    return sourceStatus({
+      ...plant,
+      readAt: values.sigenergyStatus?.readAt,
+      error: values.sigenergyError,
+      now,
+      maxAgeMs: plant.maxAgeMs || MAX_AGE_MS.sigenergy,
+    });
+  }
   // Live advice requires both a fresh plant source and a fresh restored-grid decision.
-  function backupAdvisory(values, now = Date.now(), plant = diagnostics(values, now).sigenergy) {
+  function backupAdvisory(values, now = Date.now(), plant = plantStatus(values, now)) {
     const backup = values.backupStatus;
     const fresh =
       plant.usable &&
@@ -138,13 +148,7 @@
     const nibeMatches = nibe.connectionKey === nibeKey(values);
     const battery = values.batteryTelemetry;
     return {
-      sigenergy: sourceStatus({
-        ...plant,
-        readAt: values.sigenergyStatus?.readAt,
-        error: values.sigenergyError,
-        now,
-        maxAgeMs: plant.maxAgeMs || MAX_AGE_MS.sigenergy,
-      }),
+      sigenergy: plantStatus(values, now),
       battery: sourceStatus({
         ...plant,
         readAt: battery?.readAt,
