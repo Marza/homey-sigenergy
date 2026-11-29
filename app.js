@@ -16,6 +16,7 @@ const { getBatteryPlan } = require('./lib/energy/battery-plan-report');
 const { SolarForecast } = require('./lib/energy/solar-forecast');
 const { HouseholdForecast } = require('./lib/energy/household-forecast');
 const { HistoryStore, calculationSlots } = require('./lib/history');
+const { MemoryLog } = require('./lib/memory-log');
 const { DataDiagnostics } = require('./lib/data-diagnostics');
 const { validateState: validateMeterHistory } = require('./lib/pricing/consumption-history');
 const { calculateDemandCharge, validateTariff } = require('./lib/demand-tariff');
@@ -35,6 +36,11 @@ const { historySettings } = require('./lib/packed-history');
 const { GridDay } = require('./lib/energy/grid-day');
 module.exports = class SigenergyApp extends Homey.App {
   async onInit() {
+    this.memoryLog = new MemoryLog(this.homey.settings);
+    this.onMemoryWarning = (data) => this.memoryLog.record('memwarn', data);
+    this.onCpuWarning = (data) => this.memoryLog.record('cpuwarn', data);
+    this.homey.on?.('memwarn', this.onMemoryWarning);
+    this.homey.on?.('cpuwarn', this.onCpuWarning);
     // Economic planning and all Sigenergy commands remain advisory.
     this.homey.settings.set(
       'operationMode',
@@ -52,10 +58,13 @@ module.exports = class SigenergyApp extends Homey.App {
       historySettings(this.homey.settings),
       () => Date.now(),
       this.dataDiagnostics,
+      this.memoryLog,
     );
     this.gridDay = new GridDay(this.homey.settings);
-    this.forecast = new HouseholdForecast(this.homey.settings, this.history);
-    this.solarForecast = new SolarForecast(this.homey.settings, this.history);
+    this.forecast = new HouseholdForecast(this.homey.settings, this.history, this.memoryLog);
+    this.solarForecast = new SolarForecast(this.homey.settings, this.history, {
+      memoryLog: this.memoryLog,
+    });
     this.refreshSolarForecast();
     this.refreshDemandEstimate();
     this.demandTimer = this.homey.setInterval(() => this.refreshDemandEstimate(), 15 * 60 * 1000);
@@ -313,12 +322,15 @@ module.exports = class SigenergyApp extends Homey.App {
   refreshBatteryPlan(slots) {
     if (this.stopping) return;
     try {
+      this.memoryLog?.record('plan-start');
       this.batteryPlan = getBatteryPlan(
         { settings: this.homey.settings, app: this },
         Date.now(),
         slots,
       );
+      this.memoryLog?.record('plan-done');
     } catch (error) {
+      this.memoryLog?.record('plan-error');
       this.batteryPlan = null;
       this.error('Battery plan:', error.message);
     }
@@ -493,5 +505,8 @@ module.exports = class SigenergyApp extends Homey.App {
     await this.nibeBlock?.stop();
     this.flushGridDay();
     if (this.history) this.history.flush({ snapshot: false });
+    this.homey.removeListener?.('memwarn', this.onMemoryWarning);
+    this.homey.removeListener?.('cpuwarn', this.onCpuWarning);
+    this.memoryLog?.record('stop');
   }
 };

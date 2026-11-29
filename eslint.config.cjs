@@ -45,6 +45,7 @@ module.exports = [
       'settings/household-settings.js',
       'settings/data-diagnostics.js',
       'settings/grid-day.js',
+      'settings/memory-log.js',
       'settings/settings-assistant.js',
       'widgets/*/public/history-widget.js',
       'widgets/battery-plan/public/chart.js',

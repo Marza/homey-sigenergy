@@ -7,6 +7,8 @@ const { chromium } = require('playwright');
 const { fixture } = require('../fixtures/readiness.cjs');
 const { DataDiagnostics } = require('../../lib/data-diagnostics');
 const api = require('../../api');
+const { MemoryLog } = require('../../lib/memory-log');
+let memoryCalls = 0;
 let f,
   mode = 'normal',
   delay = 0,
@@ -69,6 +71,9 @@ function reset() {
   });
   delete f.data.tibberHistoryPriceCache.rows[1].production;
   f.homey.app.dataDiagnostics.record('grid', 'modbus-timeout', f.rows[0].t, f.rows[0].t + 10000);
+  const previousRun = new MemoryLog(f.homey.settings);
+  previousRun.record('memwarn', { count: 1, limit: 5 });
+  f.homey.app.memoryLog = new MemoryLog(f.homey.settings);
   mode = 'normal';
   delay = 0;
 }
@@ -100,6 +105,11 @@ const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', async () => {
+      if (url.pathname === '/api/diagnostics/memory') {
+        memoryCalls++;
+        res.end(JSON.stringify(api.getMemoryLog({ homey: f.homey })));
+        return;
+      }
       if (url.pathname === '/api/diagnostics/grid-day') {
         const { metric, phase } = JSON.parse(body);
         const end = Date.now(),
@@ -188,6 +198,26 @@ const server = http.createServer((req, res) => {
       );
       await page.locator('#gridPhaseStatus').getByText('L1 23,5 A · L2 5 A · L3 0 A').waitFor();
       assert.equal(await page.locator('#inverterPhaseStatus').count(), 0);
+      const calls = memoryCalls;
+      await page.locator('#memoryLogDetails > summary').click();
+      await page
+        .locator('#memoryLogWarnings')
+        .getByText(/Minnesvarning.*1\/5/)
+        .waitFor();
+      assert.equal(memoryCalls, calls + 1);
+      assert.match(
+        await page.locator('#memoryLogRun option:checked').textContent(),
+        /Avslutsmarkering saknas/,
+      );
+      await page.locator('#memoryLogSeries').selectOption('warnings');
+      assert.equal(await page.locator('#memoryLogTable tbody tr').count(), 1);
+      await page.locator('#memoryLogRun').selectOption({ index: 0 });
+      await page.getByText('Inga mätningar för detta urval.').waitFor();
+      await page.locator('#memoryLogRefresh').click();
+      await page.waitForFunction(() => !document.querySelector('#memoryLogRefresh').disabled);
+      assert.equal(memoryCalls, calls + 2);
+      assert.match(await page.locator('#memoryLogRun option:checked').textContent(), /Pågående/);
+      await page.locator('#memoryLogDetails > summary').click();
       await page.locator('#gridDayDetails > summary').click();
       await page.locator('#gridEventDetails > summary').click();
       await page

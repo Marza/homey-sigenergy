@@ -9,6 +9,9 @@ const {
 const { getEnergyHistory } = require('./lib/pricing/energy-history');
 const { getCounterDiagnostics } = require('./lib/energy/diagnostics');
 module.exports = {
+  getMemoryLog({ homey }) {
+    return homey.app.memoryLog.report();
+  },
   getHistoryOverview({ homey }) {
     const { slots, daily, legacyDaily } = homey.app.history.read();
     return {
