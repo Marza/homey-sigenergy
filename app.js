@@ -476,7 +476,11 @@ module.exports = class SigenergyApp extends Homey.App {
     const tariff = this.homey.settings.get('demandTariff');
     if (!tariff) return { status: 'not-configured' };
     validateTariff(tariff);
-    return calculateDemandCharge(slots ?? calculationSlots(this.history), tariff, month);
+    return calculateDemandCharge(
+      slots ?? this.history.getDemandSlots?.(month) ?? calculationSlots(this.history),
+      tariff,
+      month,
+    );
   }
   flushGridDay() {
     try {
