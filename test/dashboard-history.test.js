@@ -151,3 +151,27 @@ test('power widget clips the issued household forecast to future quarters and St
     assert.deepEqual(report('today').points, today.points);
   }
 });
+
+test('monthly flow matches a streamed archive and discards partial sums on a late failure', () => {
+  const { start } = dayBounds('2026-11-20');
+  const rows = [row(start), row(start + Q), row(start + 4 * Q)];
+  const params = { date: '2026-11-20', period: 'month' };
+  const now = start + 5 * Q;
+  const expected = energy.getHistory({ homey: history(rows), params }, now);
+  let damaged = false;
+  const homey = {
+    app: {
+      history: {
+        *iterateSlots() {
+          yield* rows;
+          if (damaged) throw Error('missing last hour');
+        },
+      },
+    },
+  };
+  assert.deepEqual(energy.getHistory({ homey, params }, now), expected);
+  damaged = true;
+  const result = energy.getHistory({ homey, params }, now);
+  assert.equal(result.status, 'unavailable');
+  assert.equal(result.totals, undefined);
+});

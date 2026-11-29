@@ -114,3 +114,28 @@ test('the V2.9 temperature word and reserved words cannot masquerade as gateway 
   assert.deepEqual(data.volts, [null, null, null]);
   assert.deepEqual(data.amps, [6.13, 5.84, 4.2]);
 });
+
+test('a checkpoint keeps cold gateway payloads in storage and reports load them on demand', () => {
+  const backing = new Map();
+  const reads = [];
+  const storage = {
+    get: (k) => (reads.push(k), backing.get(k)),
+    set: (k, v) => backing.set(k, v),
+  };
+  let at = T;
+  const grid = new GridDay(storage, () => at);
+  grid.append('site', { amps: [2, 0, 0] }, at);
+  grid.flush();
+  at += 3600000;
+  grid.append('site', { amps: [3, 0, 0] }, at);
+  const previous = grid.hours[Math.floor(T / 3600000) % 24];
+  assert.equal(previous.rows, null);
+  assert.equal(Object.hasOwn(previous, 'stored'), false);
+  reads.length = 0;
+  assert.deepEqual(
+    grid.report('site').bins.map((b) => b.mean),
+    [2, 3],
+  );
+  assert.deepEqual(reads, ['gridDayHour23']);
+  assert.equal(previous.rows, null);
+});
