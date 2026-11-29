@@ -144,3 +144,29 @@ test('last forecast quarter uses available same-type history when yesterday is s
     null,
   );
 });
+
+test('packing legacy issues preserves the issued forecast, daily references and comparisons across restarts', () => {
+  const f = fixture();
+  const forecasts = Array.from({ length: 99 }, (_, i) => ({
+    at: T - (98 - i) * Q,
+    start: T - (97 - i) * Q,
+    wh: Array(96).fill(i),
+    yesterday: Array(96).fill(10),
+    comparable: 96,
+  }));
+  const key = 'householdForecastV1';
+  f.data.set(key, { issues: forecasts, references: [forecasts[0], forecasts[96]] });
+  const r = f.model.report(T);
+  const packed = f.data.get(key);
+  assert.deepEqual(packed.issues, [forecasts.at(-1)]);
+  assert.deepEqual(packed.references, [forecasts[0], forecasts[96]]);
+  assert.equal(r.completedRuns, 2);
+  assert.equal(r.comparison.start, forecasts[1].start);
+  const next = new HouseholdForecast(f.settings, f.history);
+  assert.deepEqual(next.report(T), r);
+  next.refresh(T + Q);
+  assert.deepEqual(
+    require('../lib/packed-history').unpack(f.data.get(key).pastIssues).at(-1),
+    forecasts.at(-1),
+  );
+});

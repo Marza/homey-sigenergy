@@ -201,3 +201,36 @@ test('near-budget changes compact the oldest optional detail and keep later writ
   assert.deepEqual(f.writes, ['historyState']);
   assert.ok(f.reads.every((k) => k === 'historyState'));
 });
+
+test('monthly demand streams only matching Stockholm days with the same result as full history', () => {
+  const t = Date.UTC(2026, 10, 30, 23); // Stockholm midnight on December 1
+  const f = fixture(t);
+  for (let at = t - 3600000; at <= t + 3600000; at += Q) {
+    f.append(at);
+    f.flush();
+  }
+  const { calculateDemandCharge } = require('../lib/demand-tariff');
+  const tariff = {
+    weekdays: [0, 1, 2, 3, 4, 5, 6],
+    start: '00:00',
+    end: '23:00',
+    rateSekPerKw: 125,
+    peakCount: 1,
+    distinctDays: true,
+  };
+  for (const month of ['2026-11', '2026-12']) {
+    const reference = calculateDemandCharge(f.old.getEnergySlots(), tariff, month, {
+      nowMs: t + 7200000,
+    });
+    f.reads.length = 0;
+    const actual = calculateDemandCharge(f.store.getDemandSlots(month), tariff, month, {
+      nowMs: t + 7200000,
+    });
+    assert.deepEqual(actual, reference);
+    assert.ok(
+      f.reads
+        .filter((key) => key.startsWith('quarterDay-'))
+        .every((key) => key.startsWith('quarterDay-' + month)),
+    );
+  }
+});

@@ -44,6 +44,8 @@ function fixture(role = 'grid', initial = snapshot()) {
   device.addCapability = async (id) => capabilities.add(id);
   device.getSettings = () => ({ enabled: true });
   device.getData = () => ({ id: 'energy', sourceId: 'plant' });
+  device.getCapabilityValue = (key) => values.get(key);
+  device.getAvailable = () => device.available;
   device.setCapabilityValue = async (k, v) => {
     writes.push([k, v]);
     values.set(k, v);
@@ -204,7 +206,7 @@ test('in-flight source replacement and settings disable cannot republish an old 
     let resolve;
     const setter = f.device.setCapabilityValue;
     f.device.setCapabilityValue = (key, value) =>
-      value === 300
+      value === 301
         ? new Promise((r) => {
             resolve = async () => {
               await setter(key, value);
@@ -212,6 +214,7 @@ test('in-flight source replacement and settings disable cannot republish an old 
             };
           })
         : setter(key, value);
+    f.set(snapshot({ gridW: 301 }));
     const pending = f.device.queueEnergy();
     await new Promise((r) => setImmediate(r));
     assert.equal(f.device.queueEnergy(), pending);
@@ -236,6 +239,7 @@ test('failed capability writes mark the device unavailable and a later timer can
     if (v !== null) throw Error('write failed');
     return setter(k, v);
   };
+  f.set(snapshot({ essW: -410 }));
   await assert.rejects(f.device.queueEnergy(), /write failed/);
   assert.equal(f.device.available, false);
   assert.equal(f.values.get('measure_power'), null);
@@ -293,6 +297,24 @@ test('existing Energy devices gain kWh fields once and keep native Energy exclus
     await f.device.queueEnergy();
     assert.equal(f.device.available, true);
     for (const cap of Object.values(CAPABILITIES[role])) assert.equal(f.values.get(cap), null);
+    await f.device.onUninit();
+  }
+});
+
+test('a repeated shared reading makes no capability writes and stale values still clear once', async () => {
+  for (const role of ROLES) {
+    const f = fixture(role);
+    await f.device.onInit();
+    f.writes.length = 0;
+    await f.device.queueEnergy();
+    assert.equal(f.writes.length, 0);
+    f.set(snapshot({ readAt: Date.now() - 60000 }));
+    await f.device.queueEnergy();
+    assert.equal(f.device.available, false);
+    assert.ok(f.writes.length > 0);
+    f.writes.length = 0;
+    await f.device.queueEnergy();
+    assert.equal(f.writes.length, 0);
     await f.device.onUninit();
   }
 });
