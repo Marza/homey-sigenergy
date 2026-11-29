@@ -8,7 +8,7 @@ const Q = 900000,
 function fixture(rows = []) {
   const data = new Map(),
     settings = { get: (k) => data.get(k), set: (k, v) => data.set(k, structuredClone(v)) };
-  const history = { getSlots: () => rows };
+  const history = { iterateSlots: () => rows };
   return { rows, data, settings, history, model: new HouseholdForecast(settings, history) };
 }
 const row = (t, wh = 250) => ({ t, householdCoverageMs: Q, householdWh: wh, gridWh: 10000 });

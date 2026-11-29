@@ -65,7 +65,7 @@ const server = http.createServer((req, res) => {
     }));
     const model = new HouseholdForecast(
       { get: (k) => map.get(k), set: (k, v) => map.set(k, v) },
-      { getSlots: () => rows },
+      { iterateSlots: () => rows },
     );
     model.refresh(start + q * 96 * 14);
     // The earlier issued forecast lacked a quarter that later received a complete measurement.
