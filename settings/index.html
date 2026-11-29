@@ -14,6 +14,7 @@
     <script src="solar-forecast.js"></script>
     <script src="contract-versions.js"></script>
     <script src="household-settings.js"></script>
+    <script src="memory-log.js"></script>
     <script src="grid-day.js"></script>
     <script src="data-diagnostics.js"></script>
     <link rel="stylesheet" href="styles.css" />
@@ -383,6 +384,33 @@
         aktiveras.
       </p>
       <div id="diagnosticRows" aria-live="polite">Väntar på mätdata…</div>
+      <details class="card" id="memoryLogDetails">
+        <summary>Minneslogg</summary>
+        <p class="sub">
+          Jämför minnet före och efter en beräkning eller omstart. De senaste mätningarna visas
+          först. Normalt sparas loggen en gång i minuten. Vid ett abrupt stopp kan den senaste
+          minuten saknas.
+        </p>
+        <button type="button" id="memoryLogRefresh">Uppdatera minnesloggen</button>
+        <p id="memoryLogStatus" role="status"></p>
+        <div id="memoryLogContent" hidden>
+          <label for="memoryLogRun">Appkörning</label
+          ><select id="memoryLogRun"></select>
+          <p id="memoryLogLast"></p>
+          <p id="memoryLogWarnings"></p>
+          <label for="memoryLogSeries">Visa mätningar</label>
+          <select id="memoryLogSeries">
+            <option value="events">Senaste händelser</option>
+            <option value="minutes">Högsta uppmätta RSS per minut</option>
+            <option value="warnings">Senaste varningar</option>
+          </select>
+          <p class="sub">
+            Alla värden anges i MiB. RSS är processens fysiska minne. Buffertar ingår i externt
+            minne.
+          </p>
+          <div class="table-scroll" id="memoryLogTable"></div>
+        </div>
+      </details>
       <h3>Fasström</h3>
       <h4>Nätanslutning (hela hushållet)</h4>
       <p id="gridPhaseStatus" aria-live="polite">Väntar på mätdata…</p>
@@ -2518,6 +2546,7 @@
         HouseholdForecastView.bind(Homey);
         globalThis.SolarForecastView?.bind(Homey);
         HouseholdSettings.bind(Homey);
+        globalThis.MemoryLogView?.bind(Homey);
         globalThis.GridDayView?.bind(Homey);
         DataDiagnosticsSettings.bind(Homey);
         Homey.ready();

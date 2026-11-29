@@ -229,3 +229,25 @@ test('Homey refreshes one shared battery plan without widget requests and discar
   assert.equal(runs, 5);
   await app.onUninit();
 });
+
+test('Homey warnings are recorded with running work and unsubscribed at shutdown', async () => {
+  const { app } = appFixture(async () => cache());
+  app.homey = Object.assign(new EventEmitter(), app.homey);
+  await app.onInit();
+  app.homey.emit('memwarn', { count: 2, limit: 5 });
+  app.homey.emit('cpuwarn', { count: 1, limit: 8 });
+  const run = app.memoryLog.report().runs[0];
+  assert.ok(run.events.some((row) => row[1] === 'house-done'));
+  assert.ok(run.events.some((row) => row[1] === 'plan-done'));
+  assert.deepEqual(
+    run.warnings.map((row) => [row[1], ...row.slice(7)]),
+    [
+      ['memwarn', 2, 5],
+      ['cpuwarn', 1, 8],
+    ],
+  );
+  await app.onUninit();
+  assert.equal(app.homey.listenerCount('memwarn'), 0);
+  assert.equal(app.homey.listenerCount('cpuwarn'), 0);
+  assert.equal(app.memoryLog.report().runs[0].stopped, true);
+});

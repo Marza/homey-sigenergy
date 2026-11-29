@@ -17,6 +17,7 @@
   "category": "energy",
   "permissions": [],
   "api": {
+    "getMemoryLog": { "method": "GET", "path": "/diagnostics/memory", "public": false },
     "getHistoryOverview": { "method": "GET", "path": "/history/overview", "public": false },
     "exportHistory": {
       "method": "GET",
