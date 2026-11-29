@@ -43,8 +43,11 @@ globalThis.MemoryLogView = (() => {
           ' · ' +
           label(last) +
           ' · ' +
-          number.format(last[2] / 1024) +
-          ' MiB RSS.'
+          (Number.isFinite(last[2])
+            ? number.format(last[2] / 1024) + ' MiB RSS'
+            : Number.isFinite(last[3])
+              ? number.format(last[3] / 1024) + ' MiB använd heap · aktuellt RSS saknas'
+              : 'aktuella minnesvärden saknas')
         : '';
       el('Warnings').textContent = run.warnings.length
         ? 'Senaste varning ' +
@@ -70,6 +73,7 @@ globalThis.MemoryLogView = (() => {
         'Total heap',
         'Externt',
         'Buffertar',
+        'Max-RSS sedan start',
       ]) {
         const cell = document.createElement('th');
         cell.scope = 'col';
@@ -82,9 +86,9 @@ globalThis.MemoryLogView = (() => {
         for (const value of [
           timestamp.format(row[0]),
           label(row),
-          ...row
-            .slice(2, 7)
-            .map((kib) => (!Number.isFinite(kib) ? '–' : number.format(kib / 1024))),
+          ...[...row.slice(2, 7), row[9]].map((kib) =>
+            !Number.isFinite(kib) ? '–' : number.format(kib / 1024),
+          ),
         ])
           tr.insertCell().textContent = value;
       }

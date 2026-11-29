@@ -136,3 +136,55 @@ test('invalid settings do not block a new session and reads tolerate storage fai
   assert.equal(log.report().readFailed, true);
   assert.equal(log.report().runs[0].id, log.run.id);
 });
+
+test('Homey can lose process metrics while V8 heap and lifetime peak remain readable', () => {
+  const settings = new Map();
+  let used = 4 * 1024,
+    peak = 120 * 1024,
+    native = null;
+  const measure = () => {
+    if (!native) throw Error('uv_resident_set_memory');
+    return native;
+  };
+  const options = {
+    heap: () => ({ used_heap_size: used, total_heap_size: 8192, external_memory: 0 }),
+    resources: () => ({ maxRSS: peak }),
+  };
+  const log = new MemoryLog(settings, () => 123, measure, options);
+  assert.deepEqual(log.run.events[0].slice(2, 7), [null, 4, 8, 0, null]);
+  used = 2048;
+  log.record('plan-start');
+  assert.equal(log.run.minutes[0][3], 4);
+  peak += 16 * 1024;
+  log.record('plan-done');
+  const prior = JSON.parse(settings.get('memoryLogCurrentV1'));
+  assert.equal(prior.events.at(-1)[9], 136 * 1024);
+  assert.equal(prior.events.at(-1)[1], 'plan-done');
+  native = { rss: 1000, heapUsed: 0 };
+  log.record('memwarn', { count: 1, limit: 5 });
+  native = null;
+  log.record('stop');
+  assert.equal(log.run.minutes[0][2], 1);
+  const restored = new MemoryLog(settings).report().runs[1];
+  assert.deepEqual(restored.warnings[0].slice(7, 9), [1, 5]);
+  assert.deepEqual(restored.events.at(-1).slice(2, 7), [null, 2, 8, 0, null]);
+  assert.equal(restored.stopped, true);
+});
+test('events and warnings survive restart with no readable memory source', () => {
+  const settings = new Map();
+  const unavailable = () => {
+    throw Error('unavailable');
+  };
+  const log = new MemoryLog(settings, Date.now, unavailable, {
+    heap: unavailable,
+    resources: unavailable,
+  });
+  log.record('cpuwarn', { count: 2, limit: 7 });
+  assert.equal(log.report().writeFailed, false);
+  const previous = new MemoryLog(settings).report().runs[1];
+  assert.deepEqual(
+    previous.events.map((row) => row[1]),
+    ['start', 'cpuwarn'],
+  );
+  assert.deepEqual(previous.warnings[0].slice(2), [null, null, null, null, null, 2, 7]);
+});

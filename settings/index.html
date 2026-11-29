@@ -401,12 +401,14 @@
           <label for="memoryLogSeries">Visa mätningar</label>
           <select id="memoryLogSeries">
             <option value="events">Senaste händelser</option>
-            <option value="minutes">Högsta uppmätta RSS per minut</option>
+            <option value="minutes">Minnestopp per minut</option>
             <option value="warnings">Senaste varningar</option>
           </select>
           <p class="sub">
             Alla värden anges i MiB. RSS är processens fysiska minne. Buffertar ingår i externt
-            minne.
+            minne. Ett streck betyder att värdet saknas. När aktuellt RSS saknas väljs minutens
+            mätning med högst använd heap. Max-RSS är den högsta uppmätta nivån sedan processen
+            startade.
           </p>
           <div class="table-scroll" id="memoryLogTable"></div>
         </div>
