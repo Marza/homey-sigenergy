@@ -484,8 +484,9 @@ module.exports = class SigenergyApp extends Homey.App {
   }
   flushGridDay() {
     try {
-      this.gridDay?.flush();
+      this.gridDay?.flush(this.memoryLog);
     } catch (error) {
+      this.memoryLog?.record('grid-write-error');
       this.error('Grid history flush:', error.message);
     }
   }

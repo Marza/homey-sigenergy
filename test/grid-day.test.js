@@ -1,16 +1,28 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { gunzipSync } = require('node:zlib');
+const { pack } = require('../lib/packed-history');
 const { GridDay } = require('../lib/energy/grid-day');
 const { SigenergyReader } = require('../lib/modbus');
 const { getGridDay } = require('../api');
 const T = Date.parse('2026-11-21T23:55:00Z'),
   DAY = 86400000;
 
-test('raw ten-second readings survive restart and yield observed extrema and means within 24 hours', async () => {
+function tempDirectory(t) {
+  const dir = fs.mkdtempSync(join(tmpdir(), 'grid-hours-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('raw ten-second readings survive restart and yield observed extrema and means within 24 hours', async (t) => {
+  const directory = tempDirectory(t);
   const settings = new Map();
   let now = T;
-  const read = () => new GridDay(settings, () => now);
+  const read = () => new GridDay(settings, () => now, directory);
   let store = read();
   const add = (offset, amps, frequencyHz = 50) => {
     now = T + offset;
@@ -55,11 +67,9 @@ test('raw ten-second readings survive restart and yield observed extrema and mea
   );
   now += DAY;
   store.flush();
-  assert.ok(
-    [...settings.entries()]
-      .filter(([k]) => k.startsWith('gridDayHour'))
-      .every(([, rows]) => rows.length === 0),
-  );
+  assert.deepEqual(read().report('site').bins, []);
+  for (const name of fs.readdirSync(directory))
+    assert.deepEqual(JSON.parse(gunzipSync(fs.readFileSync(join(directory, name)))), []);
 });
 
 test('grid mode and sampled grid alarms follow the source, actual timestamps and gaps', () => {
@@ -115,15 +125,10 @@ test('the V2.9 temperature word and reserved words cannot masquerade as gateway 
   assert.deepEqual(data.amps, [6.13, 5.84, 4.2]);
 });
 
-test('a checkpoint keeps cold gateway payloads in storage and reports load them on demand', () => {
-  const backing = new Map();
-  const reads = [];
-  const storage = {
-    get: (k) => (reads.push(k), backing.get(k)),
-    set: (k, v) => backing.set(k, v),
-  };
+test('a checkpoint keeps cold gateway payloads in storage and reports load them on demand', (t) => {
+  const storage = new Map();
   let at = T;
-  const grid = new GridDay(storage, () => at);
+  const grid = new GridDay(storage, () => at, tempDirectory(t));
   grid.append('site', { amps: [2, 0, 0] }, at);
   grid.flush();
   at += 3600000;
@@ -131,11 +136,90 @@ test('a checkpoint keeps cold gateway payloads in storage and reports load them 
   const previous = grid.hours[Math.floor(T / 3600000) % 24];
   assert.equal(previous.rows, null);
   assert.equal(Object.hasOwn(previous, 'stored'), false);
-  reads.length = 0;
+  const reads = t.mock.method(grid.files, 'read');
   assert.deepEqual(
     grid.report('site').bins.map((b) => b.mean),
     [2, 3],
   );
-  assert.deepEqual(reads, ['gridDayHour23']);
+  assert.deepEqual(
+    reads.mock.calls.map((call) => call.arguments),
+    [[23]],
+  );
   assert.equal(previous.rows, null);
+});
+
+test('grid event order and extrema survive a wrapped hour and repeated reports', (t) => {
+  const directory = tempDirectory(t);
+  const hour = 3600000;
+  const end = Date.UTC(2026, 10, 28, 12, 20);
+  const times = [end - 24 * hour + 10000, end - 3600000, end - 10000, end];
+  const raw = new Map();
+  let now = times[0];
+  const store = new GridDay(raw, () => now, directory);
+  for (const [i, at] of times.entries()) {
+    now = at;
+    store.append('site', { amps: [i, 0, 0], gridMode: i % 2 }, at);
+    store.flush();
+  }
+  for (const grid of [store, new GridDay(raw, () => now, directory)]) {
+    const first = grid.report('site');
+    assert.deepEqual(
+      first.events.map((e) => e.at),
+      times,
+    );
+    assert.equal(first.phaseCurrentSamples, 4);
+    assert.equal(Math.max(...first.bins.map((b) => b.max)), 3);
+    assert.deepEqual(grid.report('site'), first);
+    assert.ok(grid.hours.filter((h) => h.rows?.length).length <= 1);
+  }
+});
+
+test('migrate one cold hour per checkpoint, keep the file after interrupted cleanup and retry a failed commit', (t) => {
+  const dir = tempDirectory(t);
+  const now = Date.UTC(2026, 10, 21, 12);
+  const row = (hour) => ({
+    at: now - (12 - hour) * 3600000,
+    binding: 'site',
+    data: { amps: [hour, 0, 0] },
+  });
+  const raw = new Map([
+    ['gridDayHour10', [row(10)]],
+    ['gridDayHour11', pack([row(11)])],
+  ]);
+  const storage = { get: (k) => raw.get(k), set: (k, v) => raw.set(k, v) };
+  const boot = () => new GridDay(storage, () => now, dir);
+  let grid = boot();
+  const original = grid.report('site');
+  grid.flush();
+  assert.equal(raw.get('gridDayHour10'), null);
+  assert.equal(raw.get('gridDayHour11').encoding, 'gzip-json-v1');
+  assert.deepEqual(boot().report('site'), original);
+  const set = storage.set;
+  storage.set = () => {
+    throw Error('settings unavailable');
+  };
+  assert.throws(() => grid.flush(), /settings unavailable/);
+  assert.equal(raw.get('gridDayHour11').encoding, 'gzip-json-v1');
+  storage.set = set;
+  grid = boot();
+  assert.deepEqual(grid.report('site'), original);
+  grid.flush();
+  assert.equal(raw.get('gridDayHour11'), null);
+  grid.append('site', row(12).data, now);
+  const report = grid.report('site');
+  const originalRename = fs.renameSync;
+  const rename = t.mock.method(fs, 'renameSync', () => {
+    throw Error('disk failure');
+  });
+  assert.throws(() => grid.flush(), /Cannot commit gateway history hour 12/);
+  assert.deepEqual(grid.report('site'), report);
+  assert.deepEqual(boot().report('site'), original);
+  rename.mock.mockImplementation(originalRename);
+  storage.set = () => {
+    throw Error('unexpected settings write');
+  };
+  grid.flush();
+  assert.deepEqual(boot().report('site'), report);
+  assert.equal(fs.readdirSync(dir).length, 3);
+  assert.deepEqual(JSON.parse(gunzipSync(fs.readFileSync(grid.files.path(12)))), [row(12)]);
 });
