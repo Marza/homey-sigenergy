@@ -267,3 +267,53 @@ test('forecast range decodes one Stockholm day at a time and preserves shared ho
   assert.deepEqual([one, ...stream], expected);
   assert.equal(f.reads.filter((k) => k.startsWith('quarterDay-')).length, 1); // final quarter is open
 });
+
+test('legacy daily blocks survive interrupted hourly migration and the repeated Stockholm hour', () => {
+  const { createHash } = require('node:crypto');
+  const { unpack } = require('../lib/packed-history');
+  const hour = 4 * Q;
+  const t = Date.parse('2026-10-25T00:00:00Z');
+  const f = fixture(t);
+  // Both 00:00Z and 01:00Z are 02:00 on the local clock.
+  for (let at = t; at <= t + 2 * hour; at += Q) {
+    f.append(at);
+    f.flush();
+  }
+  const root = structuredClone(f.data.get('historyState'));
+  const day = root.days[0];
+  const rows = f.store.getSlots(t, t + 2 * hour);
+  const oldDay = pack(rows);
+  day.hash = createHash('sha256').update(oldDay.data).digest('hex');
+  delete day.hourly;
+  root.encoding = 'quarter-days-v1';
+  f.data.set('quarterDay-' + day.date + '-' + day.bank, oldDay);
+  f.data.set('historyState', root);
+  for (const key of f.data.keys()) if (key.startsWith('quarterHour-')) f.data.delete(key);
+
+  f.append(t + 2 * hour + Q);
+  const before = f.restart().read();
+  f.fail('historyState');
+  assert.throws(() => f.store.flush({ snapshot: false }), /interrupted/);
+  assert.deepEqual(f.restart().read(), before);
+  f.fail(null);
+  f.flush();
+  assert.deepEqual(f.restart().export(), f.old.export());
+
+  const next = f.data.get('historyState').days[0];
+  const directory = unpack(f.data.get('quarterDay-' + next.date + '-' + next.bank));
+  assert.deepEqual(
+    directory.map((entry) => entry.start),
+    [t, t + hour, t + 2 * hour],
+  );
+  f.reads.length = 0;
+  assert.deepEqual([...f.store.iterateSlots(t + hour, t + 2 * hour)], rows.slice(4));
+  assert.equal(f.reads.filter((key) => key.startsWith('quarterHour-')).length, 1);
+  const first = f.store.iterateSlots(t, t + 2 * hour);
+  f.reads.length = 0;
+  first.next();
+  first.return();
+  assert.equal(f.reads.filter((key) => key.startsWith('quarterHour-')).length, 1);
+  const key = f.reads.find((k) => k.startsWith('quarterHour-'));
+  f.data.delete(key);
+  assert.throws(() => f.restart(), /damaged/);
+});

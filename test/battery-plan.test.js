@@ -385,3 +385,20 @@ test('a plan issued 45 minutes after weather still gets all 96 quarters without 
   assert.ok(plan.every((q) => q.solarSource === 'weather' && q.solarWh === 0));
   assert.equal(plan.at(-1).t, first + 95 * Q);
 });
+
+test('streamed plan matches array input and a failed later hour is retried on the same revision', () => {
+  const { now, data, slots, report } = fixture();
+  let damaged = true;
+  const open = Math.floor(now / Q) * Q;
+  const history = {
+    archiveRevision: 1,
+    *iterateSlots(from, to) {
+      for (const row of slots) if (row.t >= from && row.t < to) yield row;
+      if (damaged && from < open) throw Error('missing hour');
+    },
+  };
+  const homey = { settings: { get: (k) => data[k] }, app: { history } };
+  assert.equal(getBatteryPlan(homey, now).plan.length, 0);
+  damaged = false;
+  assert.deepEqual(getBatteryPlan(homey, now), report());
+});

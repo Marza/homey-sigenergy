@@ -17,7 +17,7 @@ test('first commit packs a legacy snapshot atomically and keeps all committed qu
   const migrated = new HistoryStore(settings, () => now);
   migrated.event('test');
   const stored = raw.get('historyState');
-  assert.equal(stored.encoding, 'quarter-days-v1');
+  assert.equal(stored.encoding, 'quarter-hours-v1');
   assert.equal(stored.slots, undefined);
   assert.equal(settings.get('historyState').slots.length, 1);
   const restart = new HistoryStore(settings, () => now);
