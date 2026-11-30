@@ -1,12 +1,18 @@
 # History format and sampling
 
-Quarter-hour records introduced by issue #5 retain `schema: 2`. The history API assembles a schema 3 snapshot from the open quarter, closed days, summaries and events. History remains bounded app-settings storage, not a billing meter or a database.
+Quarter-hour records introduced by issue #5 retain `schema: 2`. The history API assembles a schema 3 snapshot from the open quarter, closed days, summaries and events. The quarter archive uses bounded app-settings storage.
 
 ### Storage on Homey
 
-The app stores closed quarters as gzip-compressed JSON by Stockholm calendar day. Each nonempty hour of raw grid measurements uses its own compressed setting. The quarter-history size limit applies to the assembled snapshot. Existing compressed and plain snapshots migrate at the first successful checkpoint. Export before downgrading: older app versions cannot read the partitioned format.
+The app stores closed quarters as gzip-compressed JSON in hourly blocks. Older daily blocks remain readable. The quarter-history size limit applies to the assembled snapshot. Existing compressed and plain snapshots migrate at the first successful checkpoint. Export before downgrading: older app versions cannot read the partitioned format.
 
 Manual exports still contain ordinary JSON. App versions through v0.17.49 from GitHub cannot read the packed settings. Keep a JSON export before downgrading.
+
+### Gateway diagnostics
+
+Raw gateway samples use up to 24 binary gzip files under Homey Pro’s `/userdata`, with an installation-specific random filename prefix. Each file covers a UTC hour of the day. During rollover it can hold the unexpired tail of yesterday’s hour and the start of today’s. Samples retain their timestamps and full measurement precision. The five-minute charts read the files on demand.
+
+Each minute the app checkpoints changed hours by writing a temporary file and renaming it over the previous file. An abrupt restart can lose samples since the last checkpoint. During upgrade the app reads existing plain or compressed hourly settings, migrates changed hours and up to one additional pending hour per checkpoint, then clears each old payload after verifying and committing its file. A restart midway resumes migration. The manual quarter-history export does not include these 24-hour diagnostics. Older releases cannot display samples already moved to files.
 
 ## Record fields
 
