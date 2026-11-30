@@ -479,7 +479,17 @@ function appFixture(read) {
     }
     close() {}
   }
+  const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sigen-lifecycle-'));
+  test.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const { QuarterFiles } = require('../lib/quarter-files');
   const App = load('app.js', {
+    './lib/quarter-files': {
+      QuarterFiles: class extends QuarterFiles {
+        constructor(settings) {
+          super(settings, directory);
+        }
+      },
+    },
     homey: { App: class {} },
     './lib/nibe/smo-s40': { SmoS40Reader: Reader },
   });

@@ -33,6 +33,7 @@ const { fetchConsumption, shouldSync } = require('./lib/pricing/consumption-sync
 const { fetchTibberPrices } = require('./lib/pricing/tibber');
 const { shouldRefreshPrices, hasTomorrowPrices } = require('./lib/pricing/refresh-policy');
 const { historySettings } = require('./lib/packed-history');
+const { QuarterFiles } = require('./lib/quarter-files');
 const { GridDay } = require('./lib/energy/grid-day');
 module.exports = class SigenergyApp extends Homey.App {
   async onInit() {
@@ -54,8 +55,9 @@ module.exports = class SigenergyApp extends Homey.App {
     this.configurePrices();
     this.dataDiagnostics = new DataDiagnostics(this.homey.settings);
     this.dataDiagnostics.record('app', 'app-started');
+    const quarterFiles = new QuarterFiles(this.homey.settings, '/userdata');
     this.history = new HistoryStore(
-      historySettings(this.homey.settings),
+      historySettings(this.homey.settings, quarterFiles),
       () => Date.now(),
       this.dataDiagnostics,
       this.memoryLog,
@@ -73,7 +75,7 @@ module.exports = class SigenergyApp extends Homey.App {
     this.refreshBatteryPlan();
     this.historyTimer = this.homey.setInterval(() => {
       try {
-        this.history.flush({ snapshot: false });
+        this.history.flush({ snapshot: false, migrate: true });
         this.refreshSolarForecast();
         this.refreshForecast();
         this.syncBackupAdvisories();
@@ -82,6 +84,11 @@ module.exports = class SigenergyApp extends Homey.App {
       } finally {
         this.refreshBatteryPlan();
         this.flushGridDay();
+        try {
+          this.history.settings?.archive?.migrateFiles();
+        } catch (error) {
+          this.error('Quarter archive migration:', error.message);
+        }
         this.dataDiagnostics.flush();
       }
     }, 60 * 1000);

@@ -1,5 +1,6 @@
 'use strict';
 const { FORMAT: QUARTER_DAYS } = require('../../lib/quarter-archive');
+const { FILE_FORMAT, QuarterFiles } = require('../../lib/quarter-files');
 const { unpack, historySettings } = require('../../lib/packed-history');
 const { currentMonth } = require('../../lib/tariff-config');
 const { diagnostics } = require('../../lib/source-status');
@@ -84,10 +85,22 @@ function getOverview({ homey }, now) {
     try {
       const value = homey.settings.get(key);
       if (key !== 'historyState') return value;
-      if (value?.encoding === QUARTER_DAYS) {
-        const latest = Math.max(value.open?.t ?? -Infinity, value.days.at(-1)?.last ?? -Infinity);
-        const { archive } = historySettings(homey.settings);
-        return { schema: 3, slots: archive.rows(value, value.days, latest) };
+      if (
+        value?.encoding === QUARTER_DAYS ||
+        value?.encoding === FILE_FORMAT ||
+        value?.encoding === 'quarter-days-v1'
+      ) {
+        const archive =
+          homey.app?.history?.settings?.archive ??
+          historySettings(
+            homey.settings,
+            value.encoding === FILE_FORMAT
+              ? new QuarterFiles(homey.settings, '/userdata')
+              : undefined,
+          ).archive;
+        const root = archive.head();
+        const latest = Math.max(root.open?.t ?? -Infinity, root.days.at(-1)?.last ?? -Infinity);
+        return { schema: 3, slots: archive.rows(root, root.days, latest) };
       }
       return unpack(value);
     } catch {
