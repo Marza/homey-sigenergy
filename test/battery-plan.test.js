@@ -228,12 +228,15 @@ test('binding the plan to a main fuse suppresses extra network trades without ph
 test('the report applies the household target only inside the effective Stockholm tariff window', () => {
   const sunday = fixture();
   assert.equal(sunday.report().tariffTargetKW, 3);
+  assert.equal(sunday.report().tariffReserveSoc, 15);
   assert.ok(sunday.report().plan.every((q) => !q.peakWindow));
   const monday = fixture(Date.parse('2026-11-23T10:01:00Z'));
   monday.data.householdImportLimits.tariffTargetKW = 1.2;
+  monday.data.householdImportLimits.tariffReserveSoc = 0;
   monday.data.householdForecastV1.issues[0].wh.fill(750);
   const result = monday.report();
   assert.equal(result.tariffTargetKW, 1.2);
+  assert.equal(result.tariffReserveSoc, 0);
   assert.equal(result.plan.length, 2);
   assert.ok(
     result.plan.every((q) => q.peakWindow && q.gridImportKW <= 1.2 + 1e-9 && q.buyKWh === 0),
@@ -264,6 +267,26 @@ test('can draw opening energy to protect the target without a grid refill in the
   const s = { ...b, tariffTargetKW: 3 };
   const [q] = optimize([{ ...slot(1, 0, 1), peakWindow: true }], s);
   assert.ok(q.gridImportKW <= 3 + 1e-9 && q.endSoc < s.soc && q.endSoc >= s.low);
+});
+
+test('tariff reserve encourages earlier charging and remains available to cover an unexpected peak', () => {
+  const battery = { ...b, low: 2, soc: 6.5, capacity: 10, tariffTargetKW: 3, tariffReserveSoc: 15 };
+  const peak = { ...slot(3, 0, 0.75), peakWindow: true };
+  const slots = [slot(0.5, 0), slot(0.5, 0), peak, slot(4, 0, 1)];
+  const plan = optimize(slots, battery);
+  const unbuffered = optimize(slots, { ...battery, tariffReserveSoc: 0 });
+  assert.ok(plan[2].endSoc >= 15 && plan[2].endSoc > unbuffered[2].endSoc);
+  assert.ok(plan[3].endSoc < 15);
+  const [unavoidable] = optimize([{ ...peak, netKWh: 1 }], { ...battery, soc: 15 });
+  assert.ok(unavoidable.gridImportKW <= 3 && unavoidable.endSoc < 15);
+  const limited = optimize([{ ...slots[0], phaseRoomKWh: 0 }, peak], battery);
+  assert.equal(limited[0].buyKWh, 0);
+  assert.ok(limited[1].endSoc < 15);
+  const offPeak = [slot(0.5, 0), slot(4, 0, 0.5)];
+  assert.deepEqual(
+    optimize(offPeak, battery),
+    optimize(offPeak, { ...battery, tariffReserveSoc: 0 }),
+  );
 });
 
 test('concentrates equal-price grid charging within remaining import and BMS capacity', () => {

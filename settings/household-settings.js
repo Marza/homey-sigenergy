@@ -5,6 +5,7 @@
     const field = (key) => document.getElementById('household-' + key);
     const limit = field('import-limit');
     const target = field('tariff-target');
+    const reserve = field('tariff-reserve');
     const fuse = field('main-fuse');
     const button = field('save-limits');
     const status = field('limits-status');
@@ -12,6 +13,7 @@
 
     limit.oninput =
       target.oninput =
+      reserve.oninput =
       fuse.oninput =
         () => {
           edited = true;
@@ -25,6 +27,7 @@
       }
       limit.value = value?.importLimitKW ?? '';
       target.value = value?.tariffTargetKW ?? target.defaultValue;
+      reserve.value = value?.tariffReserveSoc ?? reserve.defaultValue;
       fuse.value = value?.mainFuseA ?? '';
     });
     button.onclick = () => {
@@ -38,6 +41,16 @@
         return;
       }
       const mainFuseA = fuse.value ? Number(fuse.value) : null;
+      const tariffReserveSoc = Number(reserve.value.trim().replace(',', '.'));
+      if (
+        !reserve.value.trim() ||
+        !Number.isFinite(tariffReserveSoc) ||
+        tariffReserveSoc < 0 ||
+        tariffReserveSoc > 100
+      ) {
+        status.textContent = 'Ange en batterireserv mellan 0 och 100 %.';
+        return;
+      }
       if (
         (importLimitKW !== null &&
           (!Number.isFinite(importLimitKW) || importLimitKW <= 0 || importLimitKW > 1000)) ||
@@ -47,9 +60,14 @@
         return;
       }
 
-      button.disabled = limit.disabled = target.disabled = fuse.disabled = true;
-      Homey.set(KEY, { importLimitKW, mainFuseA, tariffTargetKW }, (error) => {
-        button.disabled = limit.disabled = target.disabled = fuse.disabled = false;
+      button.disabled = limit.disabled = target.disabled = reserve.disabled = fuse.disabled = true;
+      Homey.set(KEY, { importLimitKW, mainFuseA, tariffTargetKW, tariffReserveSoc }, (error) => {
+        button.disabled =
+          limit.disabled =
+          target.disabled =
+          reserve.disabled =
+          fuse.disabled =
+            false;
         status.textContent = error
           ? 'Importgränserna kunde inte sparas.'
           : 'Hushållets importgränser sparades.';
