@@ -84,10 +84,56 @@ test('routine sampling uses one settings write per minute and retains bounded ev
   const archived = f.start().report().runs[1];
   assert.equal(archived.minutes.length, 120);
   assert.equal(archived.minutes.at(-1)[2], 104 * 1024);
+  assert.equal(archived.cpuMinutes.length, 180);
   assert.equal(archived.events.length, 64);
   assert.equal(archived.warnings.length, 8);
   assert.deepEqual(archived.warnings[0].slice(7), [2, 10]);
   assert.ok(Buffer.byteLength(JSON.stringify(archived)) < 24 * 1024);
+});
+test('CPU totals survive restart, include failed work and exclude work between operations', () => {
+  const settings = new Map();
+  let time = 60000,
+    us = 100;
+  const log = new MemoryLog(
+    settings,
+    () => time,
+    () => ({}),
+    { readCpu: () => us },
+  );
+  log.record('history-start');
+  us += 6500;
+  log.record('history-done');
+  us += 90000;
+  log.record('history-start');
+  us += 2500;
+  log.record('history-error');
+  log.record('plan-start');
+  time += 60000;
+  us += 13000;
+  log.record('plan-done');
+  log.record('cpuwarn', { count: 1, limit: 12 });
+  const archived = new MemoryLog(settings).report().runs[1];
+  assert.deepEqual(archived.cpuMinutes, [
+    { at: 60000, historyUs: 9000 },
+    { at: 120000, planUs: 13000, warnings: 1 },
+  ]);
+});
+test('unavailable CPU measurement leaves timings absent and keeps warning evidence', () => {
+  const log = new MemoryLog(
+    new Map(),
+    () => 60000,
+    () => ({}),
+    {
+      readCpu: () => {
+        throw Error('unavailable');
+      },
+    },
+  );
+  log.record('plan-start');
+  log.record('plan-done');
+  log.record('cpuwarn');
+  assert.deepEqual(log.run.cpuMinutes, [{ at: 60000, warnings: 1 }]);
+  assert.equal(log.writeFailed, false);
 });
 test('a failed archive write preserves the old session and retries on the next sample', () => {
   const f = fixture(),

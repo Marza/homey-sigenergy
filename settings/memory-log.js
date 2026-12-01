@@ -18,11 +18,15 @@ globalThis.MemoryLogView = (() => {
     plan: 'Batteriplan',
     house: 'Hushållsprognos',
     solar: 'Solprognos',
+    'tibber-window': 'Tibbers historikindex',
+    'grid-write': 'Spara näthistorik',
   };
   const phases = { start: 'start', done: 'klar', error: 'fel', cancel: 'avbruten' };
   function label(row) {
-    const [task, phase] = row[1].split('-');
-    const title = labels[task] ?? [work[task], phases[phase]].join(' · ');
+    const event = row[1];
+    const split = event.lastIndexOf('-');
+    const task = work[event.slice(0, split)];
+    const title = labels[event] ?? (task ? task + ' · ' + phases[event.slice(split + 1)] : event);
     return Number.isInteger(row[7]) && Number.isInteger(row[8])
       ? title + ' (' + row[7] + '/' + row[8] + ')'
       : title;
@@ -55,7 +59,9 @@ globalThis.MemoryLogView = (() => {
           ' · ' +
           label(run.warnings.at(-1))
         : 'Ingen varning registrerad under körningen.';
-      const rows = run[series.value];
+      const cpu = series.value === 'cpuMinutes';
+      el('CpuHelp').hidden = !cpu;
+      const rows = run[series.value] ?? [];
       const target = el('Table');
       target.replaceChildren();
       if (!rows.length) {
@@ -63,18 +69,32 @@ globalThis.MemoryLogView = (() => {
         return;
       }
       const table = document.createElement('table');
-      table.setAttribute('aria-label', series.selectedOptions[0].textContent + ' i MiB');
+      table.setAttribute('aria-label', series.selectedOptions[0].textContent);
       const header = table.createTHead().insertRow();
-      for (const name of [
-        'Tid',
-        'Händelse',
-        'RSS',
-        'Använd heap',
-        'Total heap',
-        'Externt',
-        'Buffertar',
-        'Max-RSS sedan start',
-      ]) {
+      const columns = cpu
+        ? [
+            'Tid',
+            'Historik (ms CPU)',
+            'Batteriplan (ms CPU)',
+            'Tibberkontroll (ms CPU)',
+            'Tibbersvar (ms CPU)',
+            'Svarstid (ms)',
+            'Schemakontroller',
+            'Manuella kontroller',
+            'Hämtningar',
+            'CPU-varningar',
+          ]
+        : [
+            'Tid',
+            'Händelse',
+            'RSS',
+            'Använd heap',
+            'Total heap',
+            'Externt',
+            'Buffertar',
+            'Max-RSS sedan start (MiB)',
+          ];
+      for (const name of columns) {
         const cell = document.createElement('th');
         cell.scope = 'col';
         cell.textContent = name;
@@ -83,14 +103,26 @@ globalThis.MemoryLogView = (() => {
       const body = table.createTBody();
       for (const row of rows.slice().reverse()) {
         const tr = body.insertRow();
-        for (const value of [
-          timestamp.format(row[0]),
-          label(row),
-          ...[...row.slice(2, 7), row[9]].map((kib) =>
-            !Number.isFinite(kib) ? '–' : number.format(kib / 1024),
-          ),
-        ])
-          tr.insertCell().textContent = value;
+        const values = cpu
+          ? [
+              timestamp.format(row.at),
+              ...[row.historyUs, row.planUs, row.checkUs, row.responseUs].map((us) =>
+                Number.isFinite(us) ? number.format(us / 1000) : '–',
+              ),
+              row.waitMs ?? '–',
+              row.timerChecks ?? 0,
+              row.manualChecks ?? 0,
+              row.fetches ?? 0,
+              row.warnings ?? 0,
+            ]
+          : [
+              timestamp.format(row[0]),
+              label(row),
+              ...[...row.slice(2, 7), row[9]].map((kib) =>
+                !Number.isFinite(kib) ? '–' : number.format(kib / 1024),
+              ),
+            ];
+        for (const value of values) tr.insertCell().textContent = value;
       }
       target.append(table);
     }

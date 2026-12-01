@@ -75,6 +75,8 @@ function reset() {
     heap: () => ({ used_heap_size: 32 * 1024 ** 2 }),
     resources: () => ({ maxRSS: 112 * 1024 }),
   });
+  previousRun.cpu.add('planUs', 12500);
+  previousRun.cpu.add('timerChecks');
   previousRun.record('memwarn', { count: 1, limit: 5 });
   f.homey.app.memoryLog = new MemoryLog(f.homey.settings);
   mode = 'normal';
@@ -218,6 +220,14 @@ const server = http.createServer((req, res) => {
       const cells = page.locator('#memoryLogTable tbody td');
       assert.equal(await cells.nth(2).textContent(), '–');
       assert.equal(await cells.last().textContent(), '112');
+      await page.locator('#memoryLogSeries').selectOption('cpuMinutes');
+      const cpuCells = page
+        .locator('#memoryLogTable tbody tr')
+        .filter({ hasText: '12,5' })
+        .locator('td');
+      assert.equal(await cpuCells.nth(1).textContent(), '–');
+      assert.equal(await cpuCells.nth(2).textContent(), '12,5');
+      assert.equal(await cpuCells.nth(8).textContent(), '0');
       await page.locator('#memoryLogRun').selectOption({ index: 0 });
       await page.getByText('Inga mätningar för detta urval.').waitFor();
       await page.locator('#memoryLogRefresh').click();

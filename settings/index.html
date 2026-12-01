@@ -385,7 +385,7 @@
       </p>
       <div id="diagnosticRows" aria-live="polite">Väntar på mätdata…</div>
       <details class="card" id="memoryLogDetails">
-        <summary>Minneslogg</summary>
+        <summary>Minneslogg och CPU-tid</summary>
         <p class="sub">
           Jämför minnet före och efter en beräkning eller omstart. De senaste mätningarna visas
           först. Normalt sparas loggen en gång i minuten. Vid ett abrupt stopp kan den senaste
@@ -402,13 +402,20 @@
           <select id="memoryLogSeries">
             <option value="events">Senaste händelser</option>
             <option value="minutes">Minnestopp per minut</option>
+            <option value="cpuMinutes">CPU-tid per minut</option>
             <option value="warnings">Senaste varningar</option>
           </select>
           <p class="sub">
-            Alla värden anges i MiB. RSS är processens fysiska minne. Buffertar ingår i externt
+            Minnesvärden anges i MiB. RSS är processens fysiska minne. Buffertar ingår i externt
             minne. Ett streck betyder att värdet saknas. När aktuellt RSS saknas väljs minutens
             mätning med högst använd heap. Max-RSS är den högsta uppmätta nivån sedan processen
             startade.
+          </p>
+          <p class="sub" id="memoryLogCpuHelp" hidden>
+            Jämför minuter med en schemakontroll och noll hämtningar med minuter då Tibber hämtade
+            historiska priser. CPU-tiden summeras per arbetsmoment. Svarstiden omfattar anrop och
+            mottagning av svaret. Ett arbete som passerar ett minutskifte redovisas när momentet
+            avslutas. Streck betyder att en tid saknas.
           </p>
           <div class="table-scroll" id="memoryLogTable"></div>
         </div>

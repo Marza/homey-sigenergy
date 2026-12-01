@@ -7,6 +7,7 @@ const {
   HOUR: H,
   PriceError,
 } = require('../lib/pricing/tibber-history-fetch');
+const { OperationCpu } = require('../lib/operation-cpu');
 const { TibberHistoryPrices, safeCache } = require('../lib/pricing/tibber-history-prices');
 const { observedCosts, contractHash } = require('../lib/pricing/observed-costs');
 const NOW = Date.parse('2026-06-10T12:00:00Z'),
@@ -307,6 +308,57 @@ test('a due sync reads the indexed start once and rounds a partial first hour do
   await f.service.sync();
   assert.deepEqual(windows, [[NOW - 32 * 24 * H, NOW]]);
   assert.deepEqual(events, ['tibber-window-start', 'tibber-window-done']);
+});
+test('five-minute checks distinguish a fetch from backoff and exclude other CPU during network waits', async () => {
+  let clock = NOW,
+    used = 0;
+  const minutes = [];
+  const f = fixture(async (_url, options) => {
+    await tick();
+    used += 1_000_000;
+    return {
+      ok: true,
+      async text() {
+        await tick();
+        used += 2_000_000;
+        return JSON.stringify({
+          data: {
+            viewer: JSON.parse(options.body).variables
+              ? { home: home() }
+              : { homes: [{ id: 'synthetic-home' }] },
+          },
+        });
+      },
+    };
+  });
+  f.homey.app.memoryLog = {
+    record() {},
+    cpu: new OperationCpu(
+      minutes,
+      () => clock,
+      () => ++used,
+    ),
+  };
+  f.service.confirm({ confirmSamePlant: true });
+  const [a, b] = await Promise.all([f.service.sync('timer'), f.service.sync()]);
+  assert.deepEqual(a, b);
+  assert.equal(a.syncStatus, 'ok');
+  assert.equal(minutes[0].timerChecks, 1);
+  assert.equal(minutes[0].manualChecks, undefined);
+  assert.equal(minutes[0].fetches, 1);
+  assert.ok(minutes[0].responseUs > 0 && minutes[0].responseUs < 100);
+  assert.ok(minutes[0].checkUs > 0 && minutes[0].checkUs < 100);
+  assert.ok(Number.isFinite(minutes[0].waitMs));
+  clock += 300000;
+  f.setNow(clock);
+  await f.service.sync('timer');
+  assert.equal(minutes[1].timerChecks, 1);
+  assert.ok(minutes[1].checkUs > 0);
+  assert.equal(minutes[1].fetches, undefined);
+  assert.equal(minutes[1].waitMs, undefined);
+  assert.equal(minutes[1].responseUs, undefined);
+  await f.service.sync();
+  assert.equal(minutes[1].manualChecks, 1);
 });
 test('missing production retries hourly and never replaces it with a consumption price', async () => {
   const f = fixture(async (_u, o) =>
