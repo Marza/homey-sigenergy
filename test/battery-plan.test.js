@@ -497,6 +497,71 @@ test('streamed plan matches array input and a failed later hour is retried on th
   assert.deepEqual(getBatteryPlan(homey, now), report());
 });
 
+test('only observed sustained battery import frees phase capacity for charging', () => {
+  const { planningHistory } = require('../lib/energy/battery-plan-history');
+  const { localParts } = require('../lib/demand-tariff');
+  const binding = 'ab'.repeat(12);
+  const t = Date.parse('2026-11-25T02:00:00Z');
+  const minute = localParts(t).minute;
+  const row = (at, changes) => ({
+    t: at,
+    phaseCurrent: { grid: { binding, ms: Q, peakA: [16, 16, 16], ampMs: Array(3).fill(16 * Q) } },
+    fieldCoverageMs: { essW: Q, gridW: Q, pvW: Q },
+    min: { gridW: 11040, essW: 6900 },
+    max: { pvW: 0 },
+    ...changes,
+  });
+  const samples = [row(t - Q), row(t), row(t + Q)];
+  function peaks(rows, since = -Infinity) {
+    const profile = planningHistory(
+      { app: { history: {} } },
+      t + 2 * Q,
+      t,
+      {},
+      binding,
+      since,
+      rows,
+    );
+    assert.equal(profile.peakAmps.get(minute), 16);
+    return profile.importPeakAmps.get(minute);
+  }
+  assert.equal(peaks(samples), 6); // Balanced 10 A battery and 6 A other load.
+  assert.equal(peaks(samples.map((r) => ({ ...r, max: { pvW: 3450 } }))), 11);
+  for (const change of [
+    { min: { gridW: 11040, essW: 0 }, evWh: 2400 },
+    { min: { gridW: 11040, essW: -1000 } },
+    { min: { gridW: -1000, essW: 6900 } },
+    { max: { pvW: 7000 } },
+    { max: {} },
+    {
+      fieldCoverageMs: { essW: Q - 1, gridW: Q, pvW: Q },
+      energyFieldCoverageMs: { essW: Q, gridW: Q, pvW: Q },
+    },
+  ])
+    assert.equal(peaks([samples[0], row(t, change), samples[2]]), 16);
+  // A peak may be a bracketing measurement across the boundary.
+  assert.equal(peaks(samples.slice(1)), 16);
+  assert.equal(peaks(samples, t), 16);
+  assert.equal(peaks([row(t - Q, { min: { gridW: 11040, essW: 0 } }), ...samples.slice(1)]), 16);
+  assert.equal(peaks([row(t - Q, { phaseCurrent: {} }), ...samples.slice(1)]), 16);
+  assert.equal(peaks([row(t - 96 * Q, { min: { gridW: 11040, essW: 0 } }), ...samples]), 16);
+  // Total active power establishes only 8 A of active import on each 16 A phase.
+  assert.ok(
+    Math.abs(
+      peaks(samples.map((r) => ({ ...r, min: { gridW: 9200, essW: 6900 } }))) - Math.sqrt(192),
+    ) < 1e-9,
+  );
+  // When the other two phases alone can account for the import, keep the full peak.
+  assert.equal(peaks(samples.map((r) => ({ ...r, min: { gridW: 6900, essW: 6900 } }))), 16);
+});
+
+test('additional import headroom can supply later household use while export stays bounded', () => {
+  const cheap = { ...slot(0.1, 0), phaseImportRoomKWh: 1, phaseRoomKWh: 0 };
+  const costly = { ...slot(4, 3), phaseImportRoomKWh: 1, phaseRoomKWh: 0 };
+  assert.ok(optimize([cheap, { ...costly, netKWh: 1 }], b)[0].buyKWh > 0);
+  assert.equal(optimize([cheap, costly], b)[1].sellKWh, 0);
+});
+
 test('rolling battery plans reuse unchanged Stockholm days and re-read repaired quarters', (ctx) => {
   const { HistoryStore } = require('../lib/history');
   const { historySettings } = require('../lib/packed-history');
