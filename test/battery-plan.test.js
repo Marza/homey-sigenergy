@@ -210,19 +210,31 @@ test('Tibber optional energy field preserves zero and negatives without changing
   assert.throws(() => normalizePrices(home, now), /Conflicting/);
 });
 
-test('binding the plan to a main fuse suppresses extra network trades without phase evidence', () => {
-  const { data, report } = fixture();
-  data.householdImportLimits.mainFuseA = 25;
-  const result = report();
-  assert.equal(result.missingPhase, true);
-  assert.ok(result.plan.length > 0 && result.plan.every((q) => q.buyKWh === 0 && q.sellKWh === 0));
-  const quarters = [
-    { ...slot(0, 0), phaseRoomKWh: 0.25 },
-    { ...slot(4, 3), phaseRoomKWh: 0.2 },
-  ];
-  const plan = optimize(quarters, b);
-  assert.ok(plan[0].buyKWh > 0 && plan[0].buyKWh <= 0.25);
-  assert.ok(plan[1].sellKWh > 0 && plan[1].sellKWh <= 0.2);
+test('grid charging uses remaining total import capacity with absent or high phase readings', () => {
+  const { data, slots, report } = fixture();
+  data.householdImportLimits = { mainFuseA: 25, importLimitKW: 5 };
+  data.householdForecastV1.issues[0].wh.fill(500);
+  data.sourceConfig.evdc = { enabled: true };
+  for (const row of slots) {
+    row.fieldCoverageMs = { ...row.fieldCoverageMs, evW: Q };
+    row.evWh = 500;
+    row.pvWh = 250;
+  }
+  const plan = report().plan;
+  // 2 kW house + 2 kW EV - 1 kW solar leaves 2 kW for charging.
+  assert.ok(plan[0].chargeKW > 0 && plan[0].chargeKW <= 2 + 1e-9);
+  assert.ok(Math.abs(plan[0].gridImportKW - (3 + plan[0].chargeKW)) < 1e-9);
+  assert.ok(
+    Math.abs(((plan[0].endSoc - plan[0].soc) * b.capacity) / 100 - (plan[0].chargeKW / 4) * 0.95) <
+      1e-9,
+  );
+  const binding = 'ab'.repeat(12);
+  data.gridPhaseCurrent = { binding };
+  for (const row of slots)
+    row.phaseCurrent = {
+      grid: { binding, ms: Q, peakA: [30, 30, 30], ampMs: Array(3).fill(30 * Q) },
+    };
+  assert.deepEqual(report().plan, plan);
 });
 
 test('the report applies the household target only inside the effective Stockholm tariff window', () => {
@@ -250,10 +262,7 @@ test('precharges for an expensive peak even when the energy price alone favors w
   assert.ok(plan[1].gridImportKW <= 3 + 1e-9);
   assert.equal(plan[1].action, 'house');
   const limited = optimize(
-    [
-      { ...slot(5, 0), phaseRoomKWh: 0 },
-      { ...slot(1, 0, 1.5), peakWindow: true },
-    ],
+    [slot(5, 0, s.importKW / 4), { ...slot(1, 0, 1.5), peakWindow: true }],
     s,
   );
   assert.equal(limited[0].buyKWh, 0);
@@ -279,7 +288,7 @@ test('tariff reserve encourages earlier charging and remains available to cover 
   assert.ok(plan[3].endSoc < 15);
   const [unavoidable] = optimize([{ ...peak, netKWh: 1 }], { ...battery, soc: 15 });
   assert.ok(unavoidable.gridImportKW <= 3 && unavoidable.endSoc < 15);
-  const limited = optimize([{ ...slots[0], phaseRoomKWh: 0 }, peak], battery);
+  const limited = optimize([slot(0.5, 0, battery.importKW / 4), peak], battery);
   assert.equal(limited[0].buyKWh, 0);
   assert.ok(limited[1].endSoc < 15);
   const offPeak = [slot(0.5, 0), slot(4, 0, 0.5)];
@@ -353,11 +362,11 @@ test('historical fallback excludes PV from before a solar source change', () => 
   assert.deepEqual(report().plan, []);
 });
 
-test('the advisory SoC plan stores forecast surplus for later household demand within fuse restrictions', () => {
+test('the advisory SoC plan stores forecast surplus for later household demand at equal prices', () => {
   const { data, first, report } = fixture();
   data.householdForecastV1.issues[0].wh.fill(500);
-  data.householdImportLimits.mainFuseA = 25;
-  const forecast = new Map([[first, { solarSource: 'weather', solarWh: 1250 }]]);
+  for (const price of data.priceCache.prices) price.spot = 1;
+  const forecast = new Map([[first, { solarSource: 'weather', solarWh: 1000 }]]);
   const weather = report({ planningQuarters: () => forecast });
   assert.deepEqual(
     weather.plan.map((q) => q.action),
@@ -497,71 +506,6 @@ test('streamed plan matches array input and a failed later hour is retried on th
   assert.deepEqual(getBatteryPlan(homey, now), report());
 });
 
-test('only observed sustained battery import frees phase capacity for charging', () => {
-  const { planningHistory } = require('../lib/energy/battery-plan-history');
-  const { localParts } = require('../lib/demand-tariff');
-  const binding = 'ab'.repeat(12);
-  const t = Date.parse('2026-11-25T02:00:00Z');
-  const minute = localParts(t).minute;
-  const row = (at, changes) => ({
-    t: at,
-    phaseCurrent: { grid: { binding, ms: Q, peakA: [16, 16, 16], ampMs: Array(3).fill(16 * Q) } },
-    fieldCoverageMs: { essW: Q, gridW: Q, pvW: Q },
-    min: { gridW: 11040, essW: 6900 },
-    max: { pvW: 0 },
-    ...changes,
-  });
-  const samples = [row(t - Q), row(t), row(t + Q)];
-  function peaks(rows, since = -Infinity) {
-    const profile = planningHistory(
-      { app: { history: {} } },
-      t + 2 * Q,
-      t,
-      {},
-      binding,
-      since,
-      rows,
-    );
-    assert.equal(profile.peakAmps.get(minute), 16);
-    return profile.importPeakAmps.get(minute);
-  }
-  assert.equal(peaks(samples), 6); // Balanced 10 A battery and 6 A other load.
-  assert.equal(peaks(samples.map((r) => ({ ...r, max: { pvW: 3450 } }))), 11);
-  for (const change of [
-    { min: { gridW: 11040, essW: 0 }, evWh: 2400 },
-    { min: { gridW: 11040, essW: -1000 } },
-    { min: { gridW: -1000, essW: 6900 } },
-    { max: { pvW: 7000 } },
-    { max: {} },
-    {
-      fieldCoverageMs: { essW: Q - 1, gridW: Q, pvW: Q },
-      energyFieldCoverageMs: { essW: Q, gridW: Q, pvW: Q },
-    },
-  ])
-    assert.equal(peaks([samples[0], row(t, change), samples[2]]), 16);
-  // A peak may be a bracketing measurement across the boundary.
-  assert.equal(peaks(samples.slice(1)), 16);
-  assert.equal(peaks(samples, t), 16);
-  assert.equal(peaks([row(t - Q, { min: { gridW: 11040, essW: 0 } }), ...samples.slice(1)]), 16);
-  assert.equal(peaks([row(t - Q, { phaseCurrent: {} }), ...samples.slice(1)]), 16);
-  assert.equal(peaks([row(t - 96 * Q, { min: { gridW: 11040, essW: 0 } }), ...samples]), 16);
-  // Total active power establishes only 8 A of active import on each 16 A phase.
-  assert.ok(
-    Math.abs(
-      peaks(samples.map((r) => ({ ...r, min: { gridW: 9200, essW: 6900 } }))) - Math.sqrt(192),
-    ) < 1e-9,
-  );
-  // When the other two phases alone can account for the import, keep the full peak.
-  assert.equal(peaks(samples.map((r) => ({ ...r, min: { gridW: 6900, essW: 6900 } }))), 16);
-});
-
-test('additional import headroom can supply later household use while export stays bounded', () => {
-  const cheap = { ...slot(0.1, 0), phaseImportRoomKWh: 1, phaseRoomKWh: 0 };
-  const costly = { ...slot(4, 3), phaseImportRoomKWh: 1, phaseRoomKWh: 0 };
-  assert.ok(optimize([cheap, { ...costly, netKWh: 1 }], b)[0].buyKWh > 0);
-  assert.equal(optimize([cheap, costly], b)[1].sellKWh, 0);
-});
-
 test('rolling battery plans reuse unchanged Stockholm days and re-read repaired quarters', (ctx) => {
   const { HistoryStore } = require('../lib/history');
   const { historySettings } = require('../lib/packed-history');
@@ -623,13 +567,8 @@ test('rolling battery plans reuse unchanged Stockholm days and re-read repaired 
   publish(midnight);
   const initial = plan(midnight + 1000);
   assert.equal(initial.plan.length, 96);
-  assert.equal(initial.missingPhase, false);
   assert.equal(hours(), 168);
   plan(midnight + 60000);
-  assert.equal(hours(), 0);
-  assert.ok(
-    plan(midnight + 60000, { gridPhaseCurrent: { binding: 'cd'.repeat(12) } }).missingPhase,
-  );
   assert.equal(hours(), 0);
   assert.equal(
     plan(midnight + 60000, { solarMeasurementSource: { since: midnight } }).reason,
@@ -660,7 +599,7 @@ test('rolling battery plans reuse unchanged Stockholm days and re-read repaired 
   assert.deepEqual(dates(), ['2026-10-27']);
   assert.equal(hours(), 24);
   assert.ok(next.plan[0].buyKWh > 0);
-  assert.equal(repaired.plan[0].buyKWh, 0);
+  assert.deepEqual(repaired.plan, next.plan);
 
   // Select a newly commissioned PV source with just one comparable quarter for the first slot.
   const recent = rows.find((r) => r.t === midnight - 96 * Q + 2 * Q);
