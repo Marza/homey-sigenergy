@@ -174,11 +174,18 @@ function draw(data, day, index) {
     by('actions').textContent = plan.length
       ? 'Inga föreslagna batteriaffärer under perioden.'
       : 'Ingen plan för perioden.';
+  const planEnd = data.plan.length ? data.plan.at(-1).t + Q : null;
+  let horizon = '';
+  if (planEnd === data.days.tomorrow.end) horizon = 'Plan till morgondagens slut. ';
+  else if (planEnd === data.days.today.end) horizon = 'Plan till dagens slut. ';
+  else if (planEnd)
+    horizon =
+      'Plan till ' + time(planEnd) + (planEnd > data.days.today.end ? ' i morgon. ' : ' i dag. ');
   by('status').textContent =
     'Beräknad på Homey kl. ' +
     time(data.now) +
     '. ' +
-    (plan.length ? 'Plan till ' + time(plan.at(-1).t + Q) + '. ' : '') +
+    horizon +
     (Number.isFinite(peak)
       ? 'Effektmål ' +
         value(data.tariffTargetKW, 'kW') +

@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { optimize, Q } = require('../lib/energy/battery-plan');
+const { HouseholdForecast } = require('../lib/energy/household-forecast');
 const { SolarForecast } = require('../lib/energy/solar-forecast');
 const { getBatteryPlan } = require('../lib/energy/battery-plan-report');
 const { normalizePrices } = require('../lib/pricing/tibber');
@@ -346,6 +347,66 @@ test('the advisory SoC plan stores forecast surplus for later household demand w
     report({ planningQuarters: () => forecast }).plan.map((q) => q.action),
     ['hold', 'hold'],
   );
+});
+
+test('published day-ahead prices bring late tariff demand into the preceding night’s plan', () => {
+  // Sunday 18:32 in Stockholm. Monday's 18:45–20:00 demand is outside a rolling 24-hour plan.
+  const { data, first, now, slots, report } = fixture(Date.parse('2026-11-22T17:32Z'));
+  const midnight = Date.parse('2026-11-22T23:00Z');
+  const end = midnight + 96 * Q;
+  const latePeak = first + 96 * Q;
+  const tariffEnd = Date.parse('2026-11-23T19:00Z');
+  const nightEnd = Date.parse('2026-11-23T06:00Z');
+  const history = [];
+  for (let t = midnight - 14 * 96 * Q; t < now - Q; t += Q) {
+    const clock = new Date(t).toISOString().slice(11, 16);
+    history.push({
+      t,
+      householdCoverageMs: Q,
+      householdWh: clock >= '17:45' && clock < '19:00' ? 1250 : 0,
+    });
+  }
+  delete data.householdForecastV1;
+  new HouseholdForecast(
+    { get: (k) => data[k], set: (k, v) => (data[k] = v) },
+    { iterateSlots: () => history },
+  ).refresh(now);
+  data.backupStatus.soc = data.batteryTelemetry.values.dischargeCutoffSoc;
+  slots.length = 0;
+  slots.push(...history.slice(-96).map(({ t }) => ({ t, fieldCoverageMs: { pvW: Q }, pvWh: 0 })));
+  const prices = Array.from({ length: (end - first) / Q }, (_, i) => {
+    const t = first + i * Q;
+    const spot = t < midnight ? 1 : 0.1;
+    return {
+      start: new Date(t).toISOString(),
+      end: new Date(t + Q).toISOString(),
+      price: spot,
+      spot,
+    };
+  });
+  const nightCharge = (plan) =>
+    plan.filter((p) => p.t >= midnight && p.t < nightEnd).reduce((sum, p) => sum + p.buyKWh, 0);
+  data.priceCache.prices = prices.filter((p) => Date.parse(p.start) < midnight);
+  assert.equal(report().plan.at(-1).t + Q, midnight);
+  data.priceCache.prices = prices.slice(0, 96);
+  const short = report();
+  assert.equal(short.plan.at(-1).t + Q, latePeak);
+  data.priceCache.prices = prices;
+  const full = report();
+  assert.equal(full.reason, null);
+  assert.equal(full.plan.at(-1).t + Q, end);
+  assert.ok(nightCharge(full.plan) > nightCharge(short.plan) + 2);
+  const peak = full.plan.filter((q) => q.t >= latePeak && q.t < tariffEnd);
+  assert.equal(peak.length, 5);
+  assert.ok(peak.every((q) => q.peakWindow && q.buyKWh === 0 && q.gridImportKW <= 3));
+
+  data.priceCache.prices = prices.filter((_, i) => i !== 100);
+  assert.equal(report().plan.at(-1).t + Q, first + 100 * Q);
+  assert.equal(report().reason, 'prices');
+  data.priceCache.prices = prices;
+  data.householdForecastV1.planningTailWh[2] = null;
+  assert.equal(report().plan.at(-1).t + Q, first + 98 * Q);
+  assert.equal(report().reason, 'load');
 });
 
 test('a plan issued 45 minutes after weather still gets all 96 quarters without solar history', async () => {

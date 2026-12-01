@@ -119,7 +119,12 @@ async function run() {
       );
       await page.locator('.window').first().waitFor();
       assert.ok((await page.locator('#chart path').count()) === 4);
-      assert.match(await page.locator('#status').innerText(), /priser/);
+      assert.match(await page.locator('#status').innerText(), /Plan till dagens slut.*priser/);
+      await page.evaluate((report) => window.draw(report, 'today', 0), {
+        ...sample,
+        plan: [...plan, { ...plan.at(-1), t: days.tomorrow.end - Q }],
+      });
+      assert.match(await page.locator('#status').innerText(), /Plan till morgondagens slut/);
       if (process.argv.includes('--previews'))
         await page
           .locator('main')
