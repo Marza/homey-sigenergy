@@ -38,6 +38,16 @@ test('bounds and peak windows apply to grid charging, including negative prices'
   assert.equal(optimize([slot(1, 0, 4)], b), null);
   assert.equal(optimize([slot(1, 0)], { ...b, low: 80 }), null);
 });
+test('an infeasible quarter prevents later quarters from reusing an older reachable state', () => {
+  const ordinary = slot(1, 0, 0);
+  const overloaded = slot(1, 0, 3); // Even full discharge cannot keep import below 5 kW.
+  for (const horizon of [
+    [ordinary, overloaded, ordinary],
+    [ordinary, ordinary, overloaded, ordinary],
+  ]) {
+    assert.equal(optimize(horizon, b), null);
+  }
+});
 function fixture(now = Date.parse('2026-11-22T10:01:00Z')) {
   const first = Math.ceil(now / Q) * Q;
   const stamped = new Date(now).toISOString();
