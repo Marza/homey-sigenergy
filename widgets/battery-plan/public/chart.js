@@ -217,8 +217,7 @@ function draw(data, day, index) {
     (Number.isFinite(data.chargeLimitKW)
       ? 'Batteriets aktuella laddgräns ' + value(data.chargeLimitKW, 'kW') + '. '
       : '') +
-    (reasons[data.reason] ?? '') +
-    (data.missingPhase ? ' Saknad fashistorik begränsar batteriaffärer under vissa kvartar.' : '');
+    (reasons[data.reason] ?? '');
 }
 window.onHomeyReady = function (Homey) {
   let data,
