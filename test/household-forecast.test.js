@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const { HouseholdForecast } = require('../lib/energy/household-forecast');
+const { HouseholdForecast, upcomingHouseholdPower } = require('../lib/energy/household-forecast');
 const Q = 900000,
   DAY = 96 * Q,
   T = Date.parse('2026-11-17T10:00Z');
@@ -67,6 +67,27 @@ test('Stockholm spring gap and autumn duplicate use civil clock time; repeated h
   ]);
   assert.equal(autumn.model.report(Date.parse('2026-10-26T00:45Z')).forecastKW[0], 0.8);
 });
+test('battery planning reaches Stockholm midnight after both short and long clock-change days', () => {
+  for (const [issued, midnight, quarters] of [
+    ['2026-03-28T17:32Z', '2026-03-29T22:00Z', 92],
+    ['2026-10-24T16:32Z', '2026-10-25T23:00Z', 100],
+  ]) {
+    const now = Date.parse(issued);
+    const start = (Math.floor(now / Q) + 1) * Q;
+    const end = Date.parse(midnight);
+    const rows = [];
+    for (let t = start - 14 * DAY; t < now - Q; t += Q) rows.push(row(t, 500));
+    const f = fixture(rows);
+    f.model.refresh(now);
+    const points = upcomingHouseholdPower(f.settings, start, end + DAY, now, {
+      forBatteryPlan: true,
+    });
+    assert.equal(points.length, 21 + quarters);
+    assert.deepEqual(points.at(-1), { t: end - Q, kw: -2 });
+    assert.equal(upcomingHouseholdPower(f.settings, start, end, now).length, 96);
+  }
+});
+
 test('daily out-of-sample errors, paired baseline and empirical interval require measured outcomes', () => {
   const f = fixture();
   for (let t = T - 14 * DAY; t < T + 20 * DAY; t += Q) f.rows.push(row(t, 250));
