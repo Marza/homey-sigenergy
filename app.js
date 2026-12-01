@@ -13,6 +13,11 @@ const {
 const { temperatureContext } = require('./lib/optimization/temperature');
 const { DEFAULT_OPERATION, resolveOperation } = require('./lib/operation-mode');
 const { getBatteryPlan } = require('./lib/energy/battery-plan-report');
+const {
+  readSavedPlan,
+  restoredReport,
+  writeSavedPlan,
+} = require('./lib/energy/saved-battery-plan');
 const { SolarForecast } = require('./lib/energy/solar-forecast');
 const { HouseholdForecast } = require('./lib/energy/household-forecast');
 const { HistoryStore, calculationSlots } = require('./lib/history');
@@ -71,8 +76,14 @@ module.exports = class SigenergyApp extends Homey.App {
     this.refreshDemandEstimate();
     this.demandTimer = this.homey.setInterval(() => this.refreshDemandEstimate(), 15 * 60 * 1000);
     this.stopping = false;
+    try {
+      this.restoredPlan = readSavedPlan(this.homey.settings, Date.now());
+    } catch (error) {
+      this.restoredPlan = null;
+      this.error('Read saved battery plan:', error.message);
+    }
     this.refreshForecast();
-    this.refreshBatteryPlan();
+    if (!this.restoredPlan) this.refreshBatteryPlan();
     this.historyTimer = this.homey.setInterval(() => {
       try {
         this.history.flush({ snapshot: false, migrate: true });
@@ -102,8 +113,10 @@ module.exports = class SigenergyApp extends Homey.App {
           'solarForecastConfig',
           'solarMeasurementSource',
         ].includes(key)
-      )
+      ) {
         this.batteryPlan = null;
+        this.checkpointBatteryPlan(null);
+      }
       if (['backupStatus', 'sigenergyStatus', 'sigenergyError', 'sourceConfig'].includes(key))
         this.syncBackupAdvisories();
       if (['nibeHost', 'nibePort', 'nibeUnitId', 'nibeAddressOffset'].includes(key))
@@ -304,6 +317,7 @@ module.exports = class SigenergyApp extends Homey.App {
   }
   syncBackupAdvisories() {
     const advisory = this.getBackupAdvisory();
+    if (advisory.mode === 'off-grid') this.checkpointBatteryPlan(null);
     if (advisory.restricted && this.batteryPlan?.plan.length) {
       this.batteryPlan = {
         ...this.batteryPlan,
@@ -326,6 +340,14 @@ module.exports = class SigenergyApp extends Homey.App {
         }),
       });
   }
+  checkpointBatteryPlan(report) {
+    this.restoredPlan = null;
+    try {
+      writeSavedPlan(this.homey.settings, report);
+    } catch (error) {
+      this.error('Save battery plan:', error.message);
+    }
+  }
   refreshBatteryPlan(slots) {
     if (this.stopping) return;
     try {
@@ -335,6 +357,7 @@ module.exports = class SigenergyApp extends Homey.App {
         Date.now(),
         slots,
       );
+      if (this.batteryPlan.plan.length) this.checkpointBatteryPlan(this.batteryPlan);
       this.memoryLog?.record('plan-done');
     } catch (error) {
       this.memoryLog?.record('plan-error');
@@ -343,9 +366,14 @@ module.exports = class SigenergyApp extends Homey.App {
     }
   }
   getLatestBatteryPlan(now = Date.now()) {
-    const report = this.batteryPlan;
-    if (!report || now < report.now || now - report.now > 120000)
-      throw new Error('Aktuell batteriplan saknas.');
+    const live = this.batteryPlan;
+    const report = live && now >= live.now && now - live.now <= 120000 ? live : null;
+    if (this.restoredPlan) {
+      const restored = restoredReport(this.restoredPlan, now, report);
+      if (restored) return restored;
+      this.restoredPlan = null;
+    }
+    if (!report) throw new Error('Aktuell batteriplan saknas.');
     return report;
   }
   refreshSolarForecast() {
@@ -502,6 +530,7 @@ module.exports = class SigenergyApp extends Homey.App {
     this.stopping = true;
     this.solarForecast?.stop();
     this.batteryPlan = null;
+    this.restoredPlan = null;
     this.tibberHistoryPrices?.stop();
     if (this.tibberHistoryPricesTimer) this.homey.clearInterval(this.tibberHistoryPricesTimer);
     if (this.settingsChanged) {
