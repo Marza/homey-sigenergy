@@ -1,6 +1,7 @@
 test/
 docs/
 README.md
+AGENTS.md
 CONTRIBUTING.md
 SECURITY.md
 package-lock.json
