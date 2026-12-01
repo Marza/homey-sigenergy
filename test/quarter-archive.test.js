@@ -87,7 +87,7 @@ test('open checkpoints, range reads and planner refreshes leave closed partition
   f.settings.set('gridPhaseCurrent', { binding: 'another-meter' });
   f.reads.length = 0;
   getBatteryPlan(homey, t + 60000);
-  assert.ok(f.reads.some((k) => k.startsWith('quarterDay-')));
+  assert.ok(!f.reads.some((k) => k.startsWith('quarterDay-')));
   f.reads.length = 0;
   getPowerHistory(homey, { date: '2026-11-27' }, t + 20000);
   assert.equal(f.reads.filter((k) => k.startsWith('quarterDay-')).length, 1);

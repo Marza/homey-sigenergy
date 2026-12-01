@@ -8,6 +8,8 @@ Closed quarters are stored in binary gzip files under an installation-specific r
 
 The household forecast reads four household-energy values per UTC hour from the day index. A number is the full-coverage energy in Wh, including a measured zero. A missing or partially covered quarter is stored as null. The forecast reuses each day while its published index hash matches. A late counter repair or history restore changes the affected index. Older indexes without these values are read from their original blocks on first use after startup and gain the values when that day is next written.
 
+The battery planner keeps only the quarter inputs it uses from the rolling seven-day window in a per-day memory cache. It reuses solar and charger energy, grid phase peaks with their meter binding, and five-minute battery levels while the published day hash matches. Each plan applies the current source settings, fuse, import limit and battery telemetry. New closed quarters and repairs invalidate the affected days. A restart rebuilds the cache from the quarter archive.
+
 On upgrade, readers use the published revision while storage changes. Each minute migrates up to four legacy block settings. The app verifies the compressed bytes against the committed hash and reads back each copied file before releasing its source setting. Older day payloads are split into hourly files as checkpoints run. Frozen pre-schema settings, when present, are preserved as compressed evidence files. After migration, app settings retain a format marker and the archive directory identifier. Export a JSON backup before downgrading. Older versions cannot open file-backed history.
 
 ### Gateway diagnostics
