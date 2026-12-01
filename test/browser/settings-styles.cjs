@@ -317,11 +317,17 @@ const server = http.createServer((req, res) => {
       await page.locator('#household-save-limits').click();
       assert.match(await page.locator('#household-limits-status').innerText(), /effektmål/);
       await page.locator('#household-tariff-target').fill('2,5');
+      assert.equal(await page.locator('#household-tariff-reserve').inputValue(), '15');
+      await page.locator('#household-tariff-reserve').fill('101');
+      await page.locator('#household-save-limits').click();
+      assert.match(await page.locator('#household-limits-status').innerText(), /batterireserv/);
+      await page.locator('#household-tariff-reserve').fill('17,5');
       await page.locator('#household-save-limits').click();
       assert.deepEqual(await page.evaluate(() => window.syntheticSettings.householdImportLimits), {
         importLimitKW: 17.3,
         mainFuseA: 25,
         tariffTargetKW: 2.5,
+        tariffReserveSoc: 17.5,
       });
       await category('costs');
       assert.equal(await page.locator('#costOtherImport').inputValue(), '0,037125');

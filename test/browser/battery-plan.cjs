@@ -58,6 +58,7 @@ async function checkTradeThreshold(page) {
   const data = {
     ...sample,
     tariffTargetKW: 3,
+    tariffReserveSoc: 75,
     chargeLimitKW: 2.66,
     plan: trades.map(([action, kWh], i) => ({
       t: quarters[i].t,
@@ -78,6 +79,7 @@ async function checkTradeThreshold(page) {
   await render(0);
   assert.match(await page.locator('#status').innerText(), /3,4 kW.*överskrider effektmålet/);
   assert.match(await page.locator('#status').innerText(), /aktuella laddgräns 2,66 kW/);
+  assert.match(await page.locator('#status').innerText(), /Batterireserv 75 %.*kvartsslut 69 %/);
   assert.match(await page.locator('#detail').innerText(), /Nätimport 3,4 kW/);
   assert.match(await page.locator('#detail').innerText(), /Solel 0 kWh \(justerad solprognos\)/);
   await render(1);

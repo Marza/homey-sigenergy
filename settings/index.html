@@ -883,6 +883,19 @@
                 mätfönster.
               </p>
               <p>Gränserna beskriver nätanslutningen. Fasströmmarna visas i Diagnostik.</p>
+              <label class="hy-nostyle">
+                Önskad batterireserv under effektavgiftens mätfönster (%)
+                <input
+                  inputmode="decimal"
+                  class="hy-nostyle"
+                  id="household-tariff-reserve"
+                  value="15"
+                />
+              </label>
+              <p>
+                Planen försöker behålla den här laddnivån till mätfönstrets slut. Reserven får
+                användas för att hålla effektmålet. Ange 0 för att stänga av marginalen.
+              </p>
               <button type="button" class="hy-nostyle" id="household-save-limits">
                 Spara hushållets gränser
               </button>

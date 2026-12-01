@@ -136,6 +136,7 @@ function draw(data, day, index) {
   const p = plan.find((p) => p.t === row.t),
     m = measured.filter((p) => p.t >= row.t && p.t < row.t + Q).at(-1);
   const windows = tradeWindows(plan);
+  const lowestSoc = Math.min(...plan.filter((q) => q.peakWindow).map((q) => q.endSoc));
   const peak = plan.reduce(
     (max, q) => (q.peakWindow ? Math.max(max, q.gridImportKW) : max),
     -Infinity,
@@ -193,6 +194,13 @@ function draw(data, day, index) {
         value(peak, 'kW') +
         '. ' +
         (peak > data.tariffTargetKW + 1e-8 ? 'Planen överskrider effektmålet. ' : '')
+      : '') +
+    (!data.savedPlan && data.tariffReserveSoc > 0 && Number.isFinite(lowestSoc)
+      ? 'Batterireserv ' +
+        value(data.tariffReserveSoc, '%') +
+        ' · lägsta planerade nivå vid kvartsslut ' +
+        value(lowestSoc, '%') +
+        ' under mätfönstret. '
       : '') +
     (Number.isFinite(data.chargeLimitKW)
       ? 'Batteriets aktuella laddgräns ' + value(data.chargeLimitKW, 'kW') + '. '
