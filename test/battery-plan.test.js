@@ -402,3 +402,138 @@ test('streamed plan matches array input and a failed later hour is retried on th
   damaged = false;
   assert.deepEqual(getBatteryPlan(homey, now), report());
 });
+
+test('rolling battery plans reuse unchanged Stockholm days and re-read repaired quarters', (ctx) => {
+  const { HistoryStore } = require('../lib/history');
+  const { historySettings } = require('../lib/packed-history');
+  const db = new Map();
+  const history = new HistoryStore(historySettings(db));
+  const archive = history.settings.archive;
+  const blocks = ctx.mock.method(archive, 'block');
+  const dates = () =>
+    blocks.mock.calls
+      .map((c) => c.arguments[1])
+      .filter((k) => k.startsWith('quarterDay-'))
+      .map((k) => k.slice(11, 21));
+  const hours = () =>
+    blocks.mock.calls.filter((c) => c.arguments[1].startsWith('quarterHour-')).length;
+  const midnight = Date.parse('2026-10-28T23:00:00Z'); // seven elapsed days include the repeated autumn hour
+  const binding = 'ab'.repeat(12);
+  const rows = Array.from({ length: 7 * 96 + 1 }, (_, i) => ({
+    t: midnight + (i - 7 * 96) * Q,
+    fieldCoverageMs: { pvW: Q, evW: Q, evacW: Q },
+    pvWh: i % 96,
+    evWh: i % 3 === 0 ? -100 : 100,
+    evacWh: 150,
+    phaseCurrent: { grid: { binding, ms: Q, peakA: [5, 9, 13], ampMs: [Q, 2 * Q, 3 * Q] } },
+    minuteMeans: { soc: [{ mean: 40 }, null, { mean: 41 }] },
+  }));
+  function publish(now) {
+    archive.write(
+      {
+        schema: 3,
+        timezone: 'Europe/Stockholm',
+        revision: (archive.head()?.revision ?? 0) + 1,
+        updatedAt: new Date(now).toISOString(),
+        slots: rows,
+        daily: [],
+        events: [],
+        legacyDaily: [],
+      },
+      rows,
+    );
+  }
+  function plan(now, changes = {}) {
+    const { data, first } = fixture(now);
+    Object.assign(data.sourceConfig, { evdc: { enabled: true }, evac: { enabled: true } });
+    data.householdImportLimits.mainFuseA = 25;
+    data.gridPhaseCurrent = { binding };
+    data.priceCache.prices = Array.from({ length: 96 }, (_, i) => ({
+      ...data.priceCache.prices[i % 2],
+      start: new Date(first + i * Q).toISOString(),
+      end: new Date(first + (i + 1) * Q).toISOString(),
+    }));
+    Object.assign(data, changes);
+    const homey = { app: { history }, settings: { get: (k) => data[k] } };
+    const expected = getBatteryPlan(homey, now, rows);
+    blocks.mock.resetCalls();
+    const actual = getBatteryPlan(homey, now);
+    assert.deepEqual(actual, expected);
+    return actual;
+  }
+  publish(midnight);
+  const initial = plan(midnight + 1000);
+  assert.equal(initial.plan.length, 96);
+  assert.equal(initial.missingPhase, false);
+  assert.equal(hours(), 168);
+  plan(midnight + 60000);
+  assert.equal(hours(), 0);
+  assert.ok(
+    plan(midnight + 60000, { gridPhaseCurrent: { binding: 'cd'.repeat(12) } }).missingPhase,
+  );
+  assert.equal(hours(), 0);
+  assert.equal(
+    plan(midnight + 60000, { solarMeasurementSource: { since: midnight } }).reason,
+    'load',
+  );
+  assert.equal(hours(), 0);
+  const island = plan(midnight + 60000, {
+    backupStatus: {
+      mode: 'off-grid',
+      soc: 40,
+      observedAt: new Date(midnight + 60000).toISOString(),
+    },
+  });
+  assert.equal(island.reason, 'grid');
+  assert.equal(hours(), 0);
+
+  rows.push({ ...rows.at(-1), t: midnight + Q });
+  publish(midnight + Q);
+  const next = plan(midnight + Q + 1000);
+  assert.equal(next.plan.length, 96);
+  assert.deepEqual(dates(), ['2026-10-29']);
+  assert.equal(hours(), 1);
+
+  const corrected = rows.find((r) => r.t === midnight - 2 * 96 * Q + 2 * Q);
+  corrected.phaseCurrent = { grid: { ...corrected.phaseCurrent.grid, peakA: [5, 9, 25] } };
+  publish(midnight + Q);
+  const repaired = plan(midnight + Q + 1000);
+  assert.deepEqual(dates(), ['2026-10-27']);
+  assert.equal(hours(), 24);
+  assert.ok(next.plan[0].buyKWh > 0);
+  assert.equal(repaired.plan[0].buyKWh, 0);
+
+  // Select a newly commissioned PV source with just one comparable quarter for the first slot.
+  const recent = rows.find((r) => r.t === midnight - 96 * Q + 2 * Q);
+  recent.fieldCoverageMs = { ...recent.fieldCoverageMs, pvW: Q - 10000 };
+  recent.counterRecovery = {
+    solar: {
+      from: recent.t + 10000,
+      to: recent.t + 20000,
+      coverageMs: 10000,
+      correctionWh: { pvWh: 20.25 },
+      maxCollectionSkewMs: 2000,
+    },
+  };
+  publish(midnight + Q);
+  const metered = plan(midnight + Q + 1000, { solarMeasurementSource: { since: recent.t } });
+  assert.equal(metered.plan[0].solarWh, recent.pvWh + 20.25);
+  assert.deepEqual(dates(), ['2026-10-28']);
+  assert.equal(hours(), 24);
+
+  // A damaged newly published day must invalidate the plan until the block can be read again.
+  corrected.pvWh++;
+  publish(midnight + Q);
+  const day = archive.head().days.find((d) => d.date === '2026-10-27');
+  const indexKey = 'quarterDay-' + day.date + '-' + day.bank;
+  const good = db.get(indexKey);
+  db.delete(indexKey);
+  const { data } = fixture(midnight + Q + 1000);
+  assert.equal(
+    getBatteryPlan({ app: { history }, settings: { get: (k) => data[k] } }, midnight + Q + 1000)
+      .plan.length,
+    0,
+  );
+  db.set(indexKey, good);
+  assert.equal(plan(midnight + Q + 1000).plan.length, 96);
+});
