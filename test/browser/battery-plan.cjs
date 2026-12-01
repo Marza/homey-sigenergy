@@ -99,6 +99,17 @@ async function checkTradeThreshold(page) {
   assert.match(await page.locator('#detail').innerText(), /Sälj från batteriet/);
   await render(0, { ...data, plan: data.plan.slice(0, 3) });
   assert.match(await page.locator('#actions').innerText(), /Inga föreslagna batteriaffärer/);
+  await render(3, {
+    ...data,
+    plan: [],
+    reason: 'grid',
+    savedPlan: { calculatedAt: now, plan: data.plan },
+  });
+  assert.match(await page.locator('#status').innerText(), /Sparad plan från.*Inväntar ny plan/);
+  assert.match(await page.locator('#actions-heading').innerText(), /sparade planen/);
+  assert.match(await page.locator('#detail').innerText(), /Prognos/);
+  await render(3);
+  assert.equal(await page.locator('#actions-heading').innerText(), 'Föreslagna affärer');
 }
 async function run() {
   const browser = await chromium.launch();

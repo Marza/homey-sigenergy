@@ -166,6 +166,22 @@ test('last forecast quarter uses available same-type history when yesterday is s
   );
 });
 
+test('upgrading within a quarter fills tomorrow’s evening without rewriting the issued day', () => {
+  const rows = [];
+  for (let t = T - 8 * DAY; t < T; t += Q) rows.push(row(t, 250));
+  const f = fixture(rows);
+  f.model.refresh(T);
+  const state = f.data.get('householdForecastV1');
+  delete state.planningTailWh;
+  state.issues[0].wh[0] = 800;
+  f.model.refresh(T + 60000);
+  const updated = f.data.get('householdForecastV1');
+  assert.equal(updated.issues[0].at, T);
+  assert.equal(updated.issues[0].wh[0], 800);
+  assert.ok(updated.planningTailWh.length > 0);
+  assert.equal(updated.planningTailWh.at(-1), 250);
+});
+
 test('packing legacy issues preserves the issued forecast, daily references and comparisons across restarts', () => {
   const f = fixture();
   const forecasts = Array.from({ length: 99 }, (_, i) => ({

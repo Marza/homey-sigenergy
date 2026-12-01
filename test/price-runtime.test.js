@@ -230,6 +230,88 @@ test('Homey refreshes one shared battery plan without widget requests and discar
   await app.onUninit();
 });
 
+test('restart serves remaining saved quarters until the ordinary minute planner replaces them', async () => {
+  const Q = 900000;
+  const at = Date.now() - 3 * Q;
+  const start = (Math.floor(at / Q) + 1) * Q;
+  const plan = Array.from({ length: 10 }, (_, i) => ({
+    t: start + i * Q,
+    soc: 70 - i,
+    endSoc: 69 - i,
+    action: 'house',
+  }));
+  const original = {
+    now: at,
+    plan,
+    measured: [],
+    quarters: plan.map(({ t }) => ({ t, buy: 1, sell: 0 })),
+  };
+  const settings = new Settings();
+  const first = appFixture(cache, settings, () => original).app;
+  await first.onInit();
+  await first.onUninit();
+  let runs = 0;
+  let report = { now: Date.now(), plan: [], reason: 'grid' };
+  const restart = () =>
+    appFixture(cache, settings, () => {
+      runs++;
+      return report;
+    }).app;
+  const second = restart();
+  await second.onInit();
+  assert.equal(runs, 0);
+  const restored = second.getLatestBatteryPlan();
+  assert.equal(restored.savedPlan.calculatedAt, at);
+  assert.equal(restored.savedPlan.plan[0].t, start + 2 * Q);
+  assert.equal(restored.plan.length, 0);
+  second.refreshBatteryPlan();
+  assert.equal(second.getLatestBatteryPlan().reason, 'grid');
+  assert.equal(second.getLatestBatteryPlan().savedPlan.plan.length, 8);
+  report = { ...original, now: Date.now(), plan: plan.slice(3) };
+  second.refreshBatteryPlan();
+  assert.equal(second.getLatestBatteryPlan().savedPlan, undefined);
+  assert.equal(second.getLatestBatteryPlan().plan[0].t, start + 3 * Q);
+  await second.onUninit();
+
+  const third = restart();
+  await third.onInit();
+  assert.equal(third.getLatestBatteryPlan().savedPlan.calculatedAt, report.now);
+  settings.set('sourceConfig', { sigenergy: { enabled: true, configured: true } });
+  settings.set('sigenergyStatus', { readAt: new Date().toISOString() });
+  settings.set('backupStatus', { mode: 'off-grid', observedAt: new Date().toISOString() });
+  assert.throws(() => third.getLatestBatteryPlan());
+  assert.equal(settings.get('savedBatteryPlanV1'), null);
+  await third.onUninit();
+});
+
+test('saved schedules expire at their last quarter and use current Stockholm day bounds across midnight', () => {
+  const {
+    readSavedPlan,
+    restoredReport,
+    writeSavedPlan,
+  } = require('../lib/energy/saved-battery-plan');
+  const Q = 900000,
+    at = Date.parse('2026-12-01T22:44Z'),
+    first = Date.parse('2026-12-01T22:45Z');
+  const settings = new Settings();
+  const plan = [0, 1, 2].map((i) => ({ t: first + i * Q, soc: 70, endSoc: 70 }));
+  writeSavedPlan(settings, {
+    now: at,
+    plan,
+    measured: [],
+    quarters: plan.map(({ t }) => ({ t, buy: 1, sell: 0 })),
+  });
+  const midnight = first + Q;
+  const saved = readSavedPlan(settings, midnight);
+  const report = restoredReport(saved, midnight, null);
+  assert.equal(report.days.today.start, midnight);
+  assert.equal(report.quarters[0].t, midnight);
+  assert.equal(report.savedPlan.plan.length, 2);
+  assert.equal(readSavedPlan(settings, at - 1), null);
+  assert.equal(readSavedPlan(settings, first + 3 * Q), null);
+  assert.equal(restoredReport(saved, first + 3 * Q, null), null);
+});
+
 test('Homey warnings are recorded with running work and unsubscribed at shutdown', async () => {
   const { app } = appFixture(async () => cache());
   app.homey = Object.assign(new EventEmitter(), app.homey);

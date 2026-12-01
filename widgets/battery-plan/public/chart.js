@@ -47,7 +47,11 @@ function draw(data, day, index) {
   const { start, end } = data.days[day],
     rows = data.quarters.filter((r) => r.t >= start && r.t < end);
   const measured = data.measured.filter((r) => r.t >= start && r.t < end);
-  const plan = data.plan.filter((r) => r.t >= start && r.t < end);
+  const forecast = data.savedPlan?.plan ?? data.plan;
+  const plan = forecast.filter((r) => r.t >= start && r.t < end);
+  by('actions-heading').textContent = data.savedPlan
+    ? 'Affärer i den sparade planen'
+    : 'Föreslagna affärer';
   const svg = by('chart');
   svg.replaceChildren();
   const add = (name, attrs, text) => {
@@ -174,7 +178,7 @@ function draw(data, day, index) {
     by('actions').textContent = plan.length
       ? 'Inga föreslagna batteriaffärer under perioden.'
       : 'Ingen plan för perioden.';
-  const planEnd = data.plan.length ? data.plan.at(-1).t + Q : null;
+  const planEnd = forecast.length ? forecast.at(-1).t + Q : null;
   let horizon = '';
   if (planEnd === data.days.tomorrow.end) horizon = 'Plan till morgondagens slut. ';
   else if (planEnd === data.days.today.end) horizon = 'Plan till dagens slut. ';
@@ -182,11 +186,19 @@ function draw(data, day, index) {
     horizon =
       'Plan till ' + time(planEnd) + (planEnd > data.days.today.end ? ' i morgon. ' : ' i dag. ');
   by('status').textContent =
-    'Beräknad på Homey kl. ' +
-    time(data.now) +
-    '. ' +
+    (data.savedPlan
+      ? 'Sparad plan från ' +
+        new Date(data.savedPlan.calculatedAt).toLocaleString('sv-SE', {
+          timeZone: 'Europe/Stockholm',
+          day: 'numeric',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        }) +
+        '. Inväntar ny plan. '
+      : 'Beräknad på Homey kl. ' + time(data.now) + '. ') +
     horizon +
-    (Number.isFinite(peak)
+    (!data.savedPlan && Number.isFinite(peak)
       ? 'Effektmål ' +
         value(data.tariffTargetKW, 'kW') +
         ' · högsta planerade kvart under mätfönstret ' +
