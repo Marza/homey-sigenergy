@@ -156,7 +156,7 @@ module.exports = class SigenergyApp extends Homey.App {
     this.tibberHistoryPricesTimer = this.homey.setInterval(
       () => {
         this.tibberHistoryPrices
-          .sync()
+          .sync('timer')
           .catch(() => this.error('Tibber historical price refresh failed'));
       },
       5 * 60 * 1000,
