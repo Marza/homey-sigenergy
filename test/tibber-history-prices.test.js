@@ -289,6 +289,25 @@ test('sync serializes, preserves good cache on error and respects retry backoff'
   await f.service.sync();
   assert.equal(f.service.status().syncStatus, 'waiting-for-energy');
 });
+test('a due sync reads the indexed start once and rounds a partial first hour down', async () => {
+  const f = fixture();
+  const events = [];
+  const windows = [];
+  f.homey.app.memoryLog = { record: (event) => events.push(event) };
+  f.homey.app.history = {
+    getIndexedQuarterStart(from, end) {
+      windows.push([from, end]);
+      return T + Q;
+    },
+    getSlots: () => assert.fail('indexed sync must not expand the archive'),
+  };
+  f.service.confirm({ confirmSamePlant: true });
+  assert.equal((await f.service.sync()).syncStatus, 'ok');
+  assert.equal(f.data.tibberHistoryPriceCache.rows[0].t, T);
+  await f.service.sync();
+  assert.deepEqual(windows, [[NOW - 32 * 24 * H, NOW]]);
+  assert.deepEqual(events, ['tibber-window-start', 'tibber-window-done']);
+});
 test('missing production retries hourly and never replaces it with a consumption price', async () => {
   const f = fixture(async (_u, o) =>
     response({

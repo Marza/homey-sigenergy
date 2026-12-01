@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { HistoryStore, SLOT_MS: Q } = require('../lib/history');
 const { historySettings, pack } = require('../lib/packed-history');
+const { getEnergyHistory, getEnergyWindowStart } = require('../lib/pricing/energy-history');
 const { getBatteryPlan } = require('../lib/energy/battery-plan-report');
 const { getPowerHistory } = require('../lib/energy/dashboard-history');
 
@@ -91,6 +92,36 @@ test('open checkpoints, range reads and planner refreshes leave closed partition
   f.reads.length = 0;
   getPowerHistory(homey, { date: '2026-11-27' }, t + 20000);
   assert.equal(f.reads.filter((k) => k.startsWith('quarterDay-')).length, 1);
+});
+test('Tibber finds the same first retained quarter without expanding the history', () => {
+  const t = Date.UTC(2026, 9, 25, 2);
+  const f = fixture(t);
+  const homey = { app: { history: f.store } };
+  function compare(now, expected, hourReads) {
+    assert.equal(getEnergyHistory(homey, now).windowFrom ?? null, expected);
+    f.reads.length = 0;
+    assert.equal(getEnergyWindowStart(homey, now), expected);
+    assert.equal(f.reads.filter((k) => k.startsWith('quarterHour-')).length, hourReads);
+    if (!hourReads) assert.deepEqual(f.reads, ['historyState']);
+  }
+  f.append(t);
+  f.flush();
+  compare(t, null, 0); // current quarter only
+  compare(t + Q, t, 0); // latest checkpoint has since closed
+  for (const at of [t + 5 * Q, t + 8 * Q, t + 86400000]) {
+    f.append(at);
+    f.flush();
+  }
+  const span = 32 * 86400000;
+  compare(t + span, t, 0); // inclusive lower bound
+  compare(t + 2 * Q + span, t + 5 * Q, 2); // first overlapping hour has only an expired row
+  compare(t + 86400000 + span, t + 86400000, 0);
+  compare(t + 86400000 + Q + span, null, 0);
+  compare(t, null, 0); // clock rollback
+  const day = f.data.get('historyState').days[0];
+  f.data.delete('quarterDay-' + day.date + '-' + day.bank);
+  assert.equal(getEnergyWindowStart(homey, t + 2 * Q + span), null);
+  assert.deepEqual(getEnergyWindowStart({ app: { history: f.old } }, t + 2 * Q + span), t + 5 * Q);
 });
 test('interrupted migration and rollover publish either the previous snapshot or the complete retry', () => {
   const t = Date.parse('2026-10-24T21:45:00Z'); // local midnight and the autumn DST day
