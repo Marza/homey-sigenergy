@@ -1,12 +1,12 @@
 # History format and sampling
 
-Quarter-hour records introduced by issue #5 retain `schema: 2`. The history API assembles a schema 3 snapshot from the open quarter, closed days, summaries and events. The quarter archive uses bounded app-settings storage.
+Quarter-hour records introduced by issue #5 retain `schema: 2`. The history API assembles a schema 3 snapshot from the open quarter, closed days, summaries and events. The quarter archive uses bounded file storage on Homey Pro.
 
 ### Storage on Homey
 
-The app stores closed quarters as gzip-compressed JSON in hourly blocks. Older daily blocks remain readable. The quarter-history size limit applies to the assembled snapshot. Existing compressed and plain snapshots migrate at the first successful checkpoint. Export before downgrading: older app versions cannot read the partitioned format.
+Closed quarters are stored in binary gzip files under an installation-specific random directory in `/userdata`. Each hour is keyed by its UTC start, including both occurrences of a repeated local hour. A Stockholm-day index identifies the active hour files. A separate gzip manifest commits the open quarter, counter checkpoints, day indexes and summary revision together. The retained measurement schema and the size limit apply to the reconstructed history. Manual exports still contain ordinary JSON.
 
-Manual exports still contain ordinary JSON. App versions through v0.17.49 from GitHub cannot read the packed settings. Keep a JSON export before downgrading.
+On upgrade, readers use the published revision while storage changes. Each minute migrates up to four legacy block settings. The app verifies the compressed bytes against the committed hash and reads back each copied file before releasing its source setting. Older day payloads are split into hourly files as checkpoints run. Frozen pre-schema settings, when present, are preserved as compressed evidence files. After migration, app settings retain a format marker and the archive directory identifier. Export a JSON backup before downgrading. Older versions cannot open file-backed history.
 
 ### Gateway diagnostics
 
@@ -53,7 +53,7 @@ This does not retroactively repair older energy integrals or daily totals. Older
 
 ## Checkpoints and retention
 
-`historyState` holds the current quarter, meter checkpoints, revision, timestamp and references to the published day indexes and summary metadata. A normal minute writes this single small setting. A quarter rollover or historical repair stages changed blocks in their inactive storage locations, then publishes their references in one settings write. Pending measurements are cleared after publication. If a write fails, readers can still use the previous committed revision and the running process can retry. Restart recovers the published revision. Samples lost before publication require fresh counter evidence for recovery.
+The file manifest holds the current quarter, meter checkpoints, revision, timestamp and references to the published day indexes and summary metadata. A normal minute with pending samples replaces this single manifest. A quarter rollover or historical repair stages changed blocks in their inactive storage locations, then atomically renames the new manifest into place. Pending measurements are cleared after publication. If a write fails, readers can still use the previous committed revision and the running process can retry. Restart recovers the published revision. Samples lost before publication require fresh counter evidence for recovery.
 
 Each day index identifies gzip-compressed hour blocks by UTC start, published storage bank and checksum. The two local hours at the autumn clock change have distinct keys. A range query decodes only overlapping hours. Existing daily blocks stay readable and convert when the writer next updates that day. The export format is unchanged. Versions before the hourly archive cannot read its new root. The battery planner streams closed quarters once to calculate per-time-of-day medians, phase peaks and measured charge levels. It shares that profile between minute runs and reads current state of charge separately. A new quarter, a closed-history revision or a change in the relevant sources refreshes the profile. Import, export and storage-budget compaction can read the full retained history. When a checkpoint approaches the 4 MiB limit, compaction targets 16 KiB of headroom using the existing oldest-first order for optional detail. Quarter energy totals are retained.
 
@@ -61,9 +61,9 @@ Detailed retention is 32 days, capped at 3,072 UTC-aligned quarters. This accomm
 
 Daily records use schema 3 and Europe/Stockholm dates. Each contains energy totals, observed slot count, grid coverage, expected day duration, observed peak, sourceFrom/sourceTo and legacySlots. A complete day requires all its quarters and full grid coverage with no legacy slots. Optional directional daily totals and their coverage sum only observed directional segments; they do not change the existing net-completeness status. Daily directional volumes may therefore remain partial even when net coverage is complete. Displayed daily energy totals are rounded to hundredths of Wh, while directional coverage remains exact. A spring day expects 92 quarters, an autumn day 100. Other days and gaps remain partial. Recalculation must cover at least the old source range, observed slot count and coverage; a retained suffix or sparse subset cannot truncate an archived total. Days are retained by calendar date for 730 days.
 
-On first successful flush, the new state is built from the old history keys. Those keys are left untouched as migration evidence; runtime calculations and views prefer historyState thereafter. Old UTC daily records are kept in legacyDaily, not relabelled as Stockholm days. New local totals can be reconstructed only from raw records still available. Older energy/daily errors are not retroactively repaired. Downgrading to a version that only reads the frozen old keys is not a supported way to access newly collected history.
+On first successful flush, the new state is built from the old history keys. Their contents are retained as migration evidence in files; runtime calculations and views read the published file archive thereafter. Old UTC daily records are kept in legacyDaily, not relabelled as Stockholm days. New local totals can be reconstructed only from raw records still available. Older energy/daily errors are not retroactively repaired. A JSON export from the current version provides a portable copy of the retained history.
 
-Events remain capped at 500; identical events are deduplicated on timestamp, type and permitted details. Backup-mode events trigger an immediate history flush. Ordinary samples are flushed once per minute when there is pending data. Empty flushes do not write.
+Events remain capped at 500; identical events are deduplicated on timestamp, type and permitted details. Backup-mode events trigger an immediate history flush. Ordinary samples are flushed once per minute when there is pending data. Idle minute checkpoints also advance an unfinished storage migration.
 
 ## Export and restore
 
