@@ -6,6 +6,8 @@ Quarter-hour records introduced by issue #5 retain `schema: 2`. The history API 
 
 Closed quarters are stored in binary gzip files under an installation-specific random directory in `/userdata`. Each hour is keyed by its UTC start, including both occurrences of a repeated local hour. A Stockholm-day index identifies the active hour files. A separate gzip manifest commits the open quarter, counter checkpoints, day indexes and summary revision together. The retained measurement schema and the size limit apply to the reconstructed history. Manual exports still contain ordinary JSON.
 
+The household forecast reads four household-energy values per UTC hour from the day index. A number is the full-coverage energy in Wh, including a measured zero. A missing or partially covered quarter is stored as null. The forecast reuses each day while its published index hash matches. A late counter repair or history restore changes the affected index. Older indexes without these values are read from their original blocks on first use after startup and gain the values when that day is next written.
+
 On upgrade, readers use the published revision while storage changes. Each minute migrates up to four legacy block settings. The app verifies the compressed bytes against the committed hash and reads back each copied file before releasing its source setting. Older day payloads are split into hourly files as checkpoints run. Frozen pre-schema settings, when present, are preserved as compressed evidence files. After migration, app settings retain a format marker and the archive directory identifier. Export a JSON backup before downgrading. Older versions cannot open file-backed history.
 
 ### Gateway diagnostics
