@@ -83,6 +83,7 @@ globalThis.MemoryLogView = (() => {
             'Manuella kontroller',
             'Hämtningar',
             'CPU-varningar',
+            'Begärda Tibbertimmar',
           ]
         : [
             'Tid',
@@ -114,6 +115,7 @@ globalThis.MemoryLogView = (() => {
               row.manualChecks ?? 0,
               row.fetches ?? 0,
               row.warnings ?? 0,
+              row.requestedHours ?? '–',
             ]
           : [
               timestamp.format(row[0]),
