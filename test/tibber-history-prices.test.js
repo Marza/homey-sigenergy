@@ -291,6 +291,73 @@ test('sync serializes, preserves good cache on error and respects retry backoff'
   await f.service.sync();
   assert.equal(f.service.status().syncStatus, 'waiting-for-energy');
 });
+test('a pending fetch overlays the saved result and persists only its terminal error and retry deadline', async () => {
+  const f = fixture();
+  f.service.confirm({ confirmSamePlant: true });
+  await f.service.sync();
+  const saved = f.data.tibberHistoryPriceSync;
+  const now = NOW + 2 * H;
+  f.setNow(now);
+  const gate = Promise.withResolvers();
+  let requests = 0;
+  f.service.fetch = async () => {
+    requests++;
+    return gate.promise;
+  };
+  const writes = [];
+  const set = f.homey.settings.set;
+  f.homey.settings.set = (key, value) => {
+    if (key === 'tibberHistoryPriceSync') writes.push(value.status);
+    set(key, value);
+  };
+  const scheduled = f.service.sync('timer');
+  const manual = f.service.sync();
+  assert.equal(f.service.status().syncStatus, 'fetching');
+  assert.equal(f.service.status().nextAttemptAt, now + H);
+  assert.equal(f.data.tibberHistoryPriceSync, saved);
+  assert.deepEqual(writes, []);
+  const freshService = () =>
+    new TibberHistoryPrices(f.homey, { now: () => now, fetchImpl: f.service.fetch });
+  assert.equal(freshService().status().syncStatus, 'ok');
+
+  gate.resolve(response(null, 429, '7200'));
+  const [a, b] = await Promise.all([scheduled, manual]);
+  assert.deepEqual(a, b);
+  assert.equal(a.syncStatus, 'rate-limited');
+  assert.equal(a.nextAttemptAt, now + 2 * H);
+  assert.deepEqual(await freshService().sync('timer'), a);
+  assert.deepEqual(writes, ['rate-limited']);
+  assert.equal(requests, 1);
+});
+
+test('restart retries an interrupted fetch even with a legacy fetching marker', async () => {
+  const f = fixture();
+  f.service.confirm({ confirmSamePlant: true });
+  const fetchImpl = f.service.fetch;
+  const legacy = {
+    revision: f.service.session().revision,
+    status: 'fetching',
+    lastAttemptAt: NOW,
+    nextAttemptAt: NOW + H,
+  };
+  f.data.tibberHistoryPriceSync = legacy;
+  assert.equal(f.service.status().syncStatus, null);
+  assert.equal(f.service.status().nextAttemptAt, null);
+  const gate = Promise.withResolvers();
+  f.service.fetch = () => gate.promise;
+  const interrupted = f.service.sync('timer');
+  assert.equal(f.service.status().syncStatus, 'fetching');
+  assert.equal(f.data.tibberHistoryPriceSync, legacy);
+  f.service.stop();
+  assert.equal(f.service.status().syncStatus, null);
+
+  const restarted = new TibberHistoryPrices(f.homey, { fetchImpl, now: () => NOW });
+  assert.equal((await restarted.sync('timer')).syncStatus, 'ok');
+  const completed = f.data.tibberHistoryPriceSync;
+  gate.resolve(response(null, 429));
+  await interrupted;
+  assert.equal(f.data.tibberHistoryPriceSync, completed);
+});
 test('a due sync reads the indexed start once and rounds a partial first hour down', async () => {
   const f = fixture();
   const events = [];
@@ -384,7 +451,7 @@ test('Tibber CPU attributes settings writes to their enclosing check or response
           if (failed) throw Error('unavailable');
         }
         if (key === 'dataGapDiagnostics') used += 11000;
-        if (key === 'tibberHistoryPriceSync') used += value.status === 'fetching' ? 3000 : 5000;
+        if (key === 'tibberHistoryPriceSync') used += 5000;
         set(key, value);
       };
       journal.record('app', 'app-started');
@@ -392,8 +459,8 @@ test('Tibber CPU attributes settings writes to their enclosing check or response
       const result = await service.sync();
       assert.equal(result.syncStatus, failed ? 'history-fetch-failed' : 'ok');
       const [row] = minutes;
-      assert.equal(row.checkUs, 3000);
-      assert.equal(row.checkSyncWriteUs, 3000);
+      assert.equal(row.checkUs, 0);
+      assert.equal(row.checkSyncWriteUs, undefined);
       assert.equal(row.checkCacheWriteUs, undefined);
       assert.equal(row.responseCacheWriteUs, 7000);
       assert.equal(row.responseJournalWriteUs, 11000);
@@ -402,7 +469,7 @@ test('Tibber CPU attributes settings writes to their enclosing check or response
       journal.record('grid', 'modbus-timeout');
       await service.sync();
       assert.equal(row.responseJournalWriteUs, 11000);
-      assert.equal(row.checkSyncWriteUs, 3000);
+      assert.equal(row.checkSyncWriteUs, undefined);
       assert.equal(row.responseUs, 23000);
     });
   }
@@ -434,6 +501,7 @@ test('token/home changes and shutdown reject pending results and existing cache'
   const pending = f.service.sync();
   await tick();
   f.data.tibberToken = 'changed';
+  assert.equal(f.service.status().syncStatus, null);
   release();
   await pending;
   assert.equal(f.data.tibberHistoryPriceCache, undefined);

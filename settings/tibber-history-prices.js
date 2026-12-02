@@ -9,6 +9,7 @@
       );
     const number = (n) => Number(n).toLocaleString('sv-SE', { maximumFractionDigits: 2 });
     const messages = {
+      fetching: 'hämtar',
       'dated-contract-required':
         'Ange ett giltighetsdatum och publicera ett tidsbundet kostnadsunderlag i avsnittet Ekonomisk jämförelse.',
       'not-configured': 'Spara Tibber-token i befintliga Tibber-inställningar.',
