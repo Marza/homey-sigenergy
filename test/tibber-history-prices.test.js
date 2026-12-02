@@ -346,6 +346,7 @@ test('five-minute checks distinguish a fetch from backoff and exclude other CPU 
   assert.equal(minutes[0].timerChecks, 1);
   assert.equal(minutes[0].manualChecks, undefined);
   assert.equal(minutes[0].fetches, 1);
+  assert.equal(minutes[0].requestedHours, 1);
   assert.ok(minutes[0].responseUs > 0 && minutes[0].responseUs < 100);
   assert.ok(minutes[0].checkUs > 0 && minutes[0].checkUs < 100);
   assert.ok(Number.isFinite(minutes[0].waitMs));
@@ -355,6 +356,7 @@ test('five-minute checks distinguish a fetch from backoff and exclude other CPU 
   assert.equal(minutes[1].timerChecks, 1);
   assert.ok(minutes[1].checkUs > 0);
   assert.equal(minutes[1].fetches, undefined);
+  assert.equal(minutes[1].requestedHours, undefined);
   assert.equal(minutes[1].waitMs, undefined);
   assert.equal(minutes[1].responseUs, undefined);
   await f.service.sync();
@@ -552,6 +554,8 @@ test('partial price replies preserve previously reported directions, accept corr
   f.homey.app.dataDiagnostics = { record: (...args) => events.push(args) };
   f.service.confirm({ confirmSamePlant: true });
   await f.service.sync();
+  // Corrections to a previously complete hour arrive during a full reconciliation.
+  f.data.tibberHistoryPriceCache.lastFullFetchAt = NOW - 24 * H;
   f.setNow(NOW + H + 5 * 60000);
   f.service.fetch = async (_u, o) =>
     response({
@@ -622,4 +626,147 @@ test('network energy is persisted from the existing connection, survives partial
     });
   await f.service.sync();
   assert.equal(f.data.tibberHistoryPriceCache.networkEnergy[0].importWh, 2000);
+});
+
+function historicalSource(hours, modify = () => {}) {
+  const calls = [];
+  const f = fixture(async (_url, options) => {
+    const { variables } = JSON.parse(options.body);
+    if (!variables) {
+      calls.push('home');
+      return response({ data: { viewer: { homes: [{ id: 'synthetic-home' }] } } });
+    }
+    const to = Date.parse(Buffer.from(variables.before, 'base64').toString());
+    const from = to - variables.last * H;
+    calls.push([from, to]);
+    const payload = home([], []);
+    for (let t = from; t < to; t += H) {
+      payload.consumption.nodes.push(node(t));
+      payload.production.nodes.push(node(t, 'production'));
+    }
+    modify(payload, from, to);
+    return response({ data: { viewer: { home: payload } } });
+  });
+  const first = NOW - hours * H;
+  f.homey.app.history.getIndexedQuarterStart = (cutoff) => Math.max(first, cutoff);
+  f.service.confirm({ confirmSamePlant: true });
+  return { ...f, calls, first };
+}
+
+test('hourly sync requests one new hour after restart and periodically reconciles late corrections', async () => {
+  let corrected = false;
+  const f = historicalSource(443, (p, from) => {
+    if (corrected && from === f.first) p.consumption.nodes[0] = node(from, 'consumption', 1.8);
+  });
+  const cache = () => f.data.tibberHistoryPriceCache;
+  await f.service.sync();
+  assert.deepEqual(f.calls.splice(0), ['home', [f.first, NOW]]);
+  corrected = true;
+  let now = NOW + H + 5 * 60000;
+  const restarted = new TibberHistoryPrices(f.homey, {
+    fetchImpl: f.service.fetch,
+    now: () => now,
+  });
+  await restarted.sync('timer');
+  assert.deepEqual(f.calls.splice(0), ['home', [NOW, NOW + H]]);
+  assert.equal(cache().rows.length, 444);
+  assert.equal(cache().networkEnergy.length, 444);
+  assert.equal(cache().lastFullFetchAt, NOW);
+  assert.equal(cache().rows[0].consumption.price, 1.2);
+  now = NOW + 24 * H + 5 * 60000;
+  await restarted.sync('timer');
+  assert.deepEqual(f.calls, ['home', [f.first, NOW + 24 * H]]);
+  assert.equal(cache().rows[0].consumption.price, 1.8);
+  assert.equal(cache().lastFullFetchAt, now);
+  assert.equal(restarted.status().syncStatus, 'ok');
+});
+
+test('sparse price and volume holes are requested together under one home check; failures publish no partial batch', async () => {
+  const f = historicalSource(12);
+  await f.service.sync();
+  const c = f.data.tibberHistoryPriceCache;
+  const t = f.first;
+  delete c.rows[1].consumption;
+  delete c.networkEnergy[2].exportWh;
+  c.rows.splice(5, 1);
+  // A full pass kept both cached prices after an upstream omission.
+  c.retryPriceHours = [t + 8 * H];
+  f.calls.length = 0;
+  const fetch = f.service.fetch;
+  f.service.fetch = async (...args) => {
+    if (f.calls.length === 2) return response(null, 429, '3600');
+    return fetch(...args);
+  };
+  f.setNow(NOW + H + 300000);
+  await f.service.sync();
+  assert.equal(f.service.status().syncStatus, 'rate-limited');
+  assert.equal(f.data.tibberHistoryPriceCache, c);
+  assert.deepEqual(f.calls.splice(0), ['home', [t + H, t + 3 * H]]);
+  f.setNow(NOW + 2 * H + 300000);
+  f.service.fetch = fetch;
+  await f.service.sync();
+  assert.deepEqual(f.calls, [
+    'home',
+    [t + H, t + 3 * H],
+    [t + 5 * H, t + 6 * H],
+    [t + 8 * H, t + 9 * H],
+    [NOW, NOW + 2 * H],
+  ]);
+  assert.equal(f.service.status().syncStatus, 'ok');
+  assert.deepEqual(f.data.tibberHistoryPriceCache.retryPriceHours, []);
+  assert.equal(f.data.tibberHistoryPriceCache.rows.length, 14);
+});
+
+test('fragmented cache bounds requests, prunes expired data and reconciles deferred gaps', async () => {
+  const hours = 32 * 24;
+  const f = historicalSource(hours);
+  await f.service.sync();
+  const c = f.data.tibberHistoryPriceCache;
+  for (const i of [31, 33, 35, 37, 39, 41]) delete c.rows[i].production;
+  f.calls.length = 0;
+  f.setNow(NOW + H + 300000);
+  await f.service.sync();
+  assert.equal(f.calls.length, 5); // selected home plus four disjoint one-hour pages
+  assert.ok(f.calls.slice(1).every(([from, to]) => to - from === H));
+  const next = f.data.tibberHistoryPriceCache;
+  assert.equal(next.rows[0].t, f.first + H);
+  assert.equal(next.networkEnergy[0].t, f.first + H);
+  assert.equal(next.rows.length, hours);
+  assert.equal(f.service.status().syncStatus, 'partial');
+  f.setNow(NOW + 24 * H + 300000);
+  await f.service.sync();
+  assert.equal(f.service.status().syncStatus, 'ok');
+  assert.equal(f.data.tibberHistoryPriceCache.rows.length, hours);
+});
+
+test('an older cache initializes its full-pass timestamp on upgrade and a same-hour retry skips HTTP when complete', async () => {
+  const f = historicalSource(5);
+  await f.service.sync();
+  const c = f.data.tibberHistoryPriceCache;
+  delete c.lastFullFetchAt;
+  delete c.retryPriceHours;
+  f.calls.length = 0;
+  f.setNow(NOW + H + 300000);
+  await f.service.sync();
+  assert.deepEqual(f.calls.splice(0), ['home', [f.first, NOW + H]]);
+  const updated = f.data.tibberHistoryPriceCache;
+  delete f.data.tibberHistoryPriceSync; // e.g. restart between cache and scheduling writes
+  await f.service.sync();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.data.tibberHistoryPriceCache, updated);
+  assert.equal(f.service.status().syncStatus, 'ok');
+  delete f.data.tibberHistoryPriceSync;
+  f.homey.app.history.getIndexedQuarterStart = () => NOW;
+  await f.service.sync();
+  const narrowed = f.data.tibberHistoryPriceCache;
+  assert.deepEqual(f.calls, []);
+  assert.equal(narrowed.fetchedAt, updated.fetchedAt);
+  assert.deepEqual(
+    narrowed.rows.map((r) => r.t),
+    [NOW],
+  );
+  assert.deepEqual(
+    narrowed.networkEnergy.map((r) => r.t),
+    [NOW],
+  );
 });

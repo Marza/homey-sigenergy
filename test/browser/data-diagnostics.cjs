@@ -76,6 +76,7 @@ function reset() {
     resources: () => ({ maxRSS: 112 * 1024 }),
   });
   previousRun.cpu.add('planUs', 12500);
+  previousRun.cpu.add('requestedHours', 1);
   previousRun.cpu.add('timerChecks');
   previousRun.record('memwarn', { count: 1, limit: 5 });
   f.homey.app.memoryLog = new MemoryLog(f.homey.settings);
@@ -228,6 +229,7 @@ const server = http.createServer((req, res) => {
       assert.equal(await cpuCells.nth(1).textContent(), '–');
       assert.equal(await cpuCells.nth(2).textContent(), '12,5');
       assert.equal(await cpuCells.nth(8).textContent(), '0');
+      assert.equal(await cpuCells.last().textContent(), '1');
       await page.locator('#memoryLogRun').selectOption({ index: 0 });
       await page.getByText('Inga mätningar för detta urval.').waitFor();
       await page.locator('#memoryLogRefresh').click();
