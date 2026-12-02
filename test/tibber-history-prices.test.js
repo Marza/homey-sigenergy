@@ -7,6 +7,7 @@ const {
   HOUR: H,
   PriceError,
 } = require('../lib/pricing/tibber-history-fetch');
+const { DataDiagnostics } = require('../lib/data-diagnostics');
 const { OperationCpu } = require('../lib/operation-cpu');
 const { TibberHistoryPrices, safeCache } = require('../lib/pricing/tibber-history-prices');
 const { observedCosts, contractHash } = require('../lib/pricing/observed-costs');
@@ -361,6 +362,50 @@ test('five-minute checks distinguish a fetch from backoff and exclude other CPU 
   assert.equal(minutes[1].responseUs, undefined);
   await f.service.sync();
   assert.equal(minutes[1].manualChecks, 1);
+});
+test('Tibber CPU attributes settings writes to their enclosing check or response', async (t) => {
+  for (const failed of [false, true]) {
+    await t.test(failed ? 'failed cache write' : 'successful publication', async () => {
+      const { homey, service } = fixture();
+      const minutes = [];
+      let used = 0;
+      const cpu = new OperationCpu(
+        minutes,
+        () => NOW,
+        () => used,
+      );
+      homey.app.memoryLog = { cpu, record() {} };
+      const journal = new DataDiagnostics(homey.settings, () => NOW, cpu);
+      homey.app.dataDiagnostics = journal;
+      const set = homey.settings.set;
+      homey.settings.set = (key, value) => {
+        if (key === 'tibberHistoryPriceCache') {
+          used += 7000;
+          if (failed) throw Error('unavailable');
+        }
+        if (key === 'dataGapDiagnostics') used += 11000;
+        if (key === 'tibberHistoryPriceSync') used += value.status === 'fetching' ? 3000 : 5000;
+        set(key, value);
+      };
+      journal.record('app', 'app-started');
+      service.confirm({ confirmSamePlant: true });
+      const result = await service.sync();
+      assert.equal(result.syncStatus, failed ? 'history-fetch-failed' : 'ok');
+      const [row] = minutes;
+      assert.equal(row.checkUs, 3000);
+      assert.equal(row.checkSyncWriteUs, 3000);
+      assert.equal(row.checkCacheWriteUs, undefined);
+      assert.equal(row.responseCacheWriteUs, 7000);
+      assert.equal(row.responseJournalWriteUs, 11000);
+      assert.equal(row.responseSyncWriteUs, 5000);
+      assert.equal(row.responseUs, 23000);
+      journal.record('grid', 'modbus-timeout');
+      await service.sync();
+      assert.equal(row.responseJournalWriteUs, 11000);
+      assert.equal(row.checkSyncWriteUs, 3000);
+      assert.equal(row.responseUs, 23000);
+    });
+  }
 });
 test('missing production retries hourly and never replaces it with a consumption price', async () => {
   const f = fixture(async (_u, o) =>

@@ -58,7 +58,7 @@ module.exports = class SigenergyApp extends Homey.App {
     this.homey.settings.set('gridPhaseCurrent', null);
     this.homey.settings.set('inverterPhaseCurrent', null);
     this.configurePrices();
-    this.dataDiagnostics = new DataDiagnostics(this.homey.settings);
+    this.dataDiagnostics = new DataDiagnostics(this.homey.settings, Date.now, this.memoryLog.cpu);
     this.dataDiagnostics.record('app', 'app-started');
     const quarterFiles = new QuarterFiles(this.homey.settings, '/userdata');
     this.history = new HistoryStore(

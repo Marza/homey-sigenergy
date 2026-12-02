@@ -7,6 +7,31 @@ globalThis.MemoryLogView = (() => {
     timeStyle: 'medium',
   });
   const number = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1 });
+  const cpuMillis = (us) => (Number.isFinite(us) ? number.format(us / 1000) : '–');
+  function tibberWriteRows(minutes) {
+    const rows = [];
+    for (const row of minutes.slice().reverse()) {
+      const time = timestamp.format(row.at);
+      const response = [
+        row.responseUs,
+        row.responseCacheWriteUs,
+        row.responseJournalWriteUs,
+        row.responseSyncWriteUs,
+      ];
+      if (response.some(Number.isFinite)) rows.push([time, 'Svar', ...response.map(cpuMillis)]);
+      if ([row.checkCacheWriteUs, row.checkSyncWriteUs].some(Number.isFinite)) {
+        rows.push([
+          time,
+          'Kontroll',
+          cpuMillis(row.checkUs),
+          cpuMillis(row.checkCacheWriteUs),
+          '–',
+          cpuMillis(row.checkSyncWriteUs),
+        ]);
+      }
+    }
+    return rows;
+  }
   const labels = {
     start: 'Appen startade',
     stop: 'Appen avslutades',
@@ -60,8 +85,12 @@ globalThis.MemoryLogView = (() => {
           label(run.warnings.at(-1))
         : 'Ingen varning registrerad under körningen.';
       const cpu = series.value === 'cpuMinutes';
+      const writes = series.value === 'tibberWrites';
       el('CpuHelp').hidden = !cpu;
-      const rows = run[series.value] ?? [];
+      el('WriteHelp').hidden = !writes;
+      const rows = writes
+        ? tibberWriteRows(run.cpuMinutes ?? [])
+        : (run[series.value] ?? []).slice().reverse();
       const target = el('Table');
       target.replaceChildren();
       if (!rows.length) {
@@ -71,30 +100,32 @@ globalThis.MemoryLogView = (() => {
       const table = document.createElement('table');
       table.setAttribute('aria-label', series.selectedOptions[0].textContent);
       const header = table.createTHead().insertRow();
-      const columns = cpu
-        ? [
-            'Tid',
-            'Historik (ms CPU)',
-            'Batteriplan (ms CPU)',
-            'Tibberkontroll (ms CPU)',
-            'Tibbersvar (ms CPU)',
-            'Svarstid (ms)',
-            'Schemakontroller',
-            'Manuella kontroller',
-            'Hämtningar',
-            'CPU-varningar',
-            'Begärda Tibbertimmar',
-          ]
-        : [
-            'Tid',
-            'Händelse',
-            'RSS',
-            'Använd heap',
-            'Total heap',
-            'Externt',
-            'Buffertar',
-            'Max-RSS sedan start (MiB)',
-          ];
+      const columns = writes
+        ? ['Tid', 'Moment', 'Totalt (ms)', 'Tibbercache', 'Diagnostikjournal', 'Synkstatus']
+        : cpu
+          ? [
+              'Tid',
+              'Historik (ms CPU)',
+              'Batteriplan (ms CPU)',
+              'Tibberkontroll (ms CPU)',
+              'Tibbersvar (ms CPU)',
+              'Svarstid (ms)',
+              'Schemakontroller',
+              'Manuella kontroller',
+              'Hämtningar',
+              'CPU-varningar',
+              'Begärda Tibbertimmar',
+            ]
+          : [
+              'Tid',
+              'Händelse',
+              'RSS',
+              'Använd heap',
+              'Total heap',
+              'Externt',
+              'Buffertar',
+              'Max-RSS sedan start (MiB)',
+            ];
       for (const name of columns) {
         const cell = document.createElement('th');
         cell.scope = 'col';
@@ -102,28 +133,28 @@ globalThis.MemoryLogView = (() => {
         header.append(cell);
       }
       const body = table.createTBody();
-      for (const row of rows.slice().reverse()) {
+      for (const row of rows) {
         const tr = body.insertRow();
-        const values = cpu
-          ? [
-              timestamp.format(row.at),
-              ...[row.historyUs, row.planUs, row.checkUs, row.responseUs].map((us) =>
-                Number.isFinite(us) ? number.format(us / 1000) : '–',
-              ),
-              row.waitMs ?? '–',
-              row.timerChecks ?? 0,
-              row.manualChecks ?? 0,
-              row.fetches ?? 0,
-              row.warnings ?? 0,
-              row.requestedHours ?? '–',
-            ]
-          : [
-              timestamp.format(row[0]),
-              label(row),
-              ...[...row.slice(2, 7), row[9]].map((kib) =>
-                !Number.isFinite(kib) ? '–' : number.format(kib / 1024),
-              ),
-            ];
+        const values = writes
+          ? row
+          : cpu
+            ? [
+                timestamp.format(row.at),
+                ...[row.historyUs, row.planUs, row.checkUs, row.responseUs].map(cpuMillis),
+                row.waitMs ?? '–',
+                row.timerChecks ?? 0,
+                row.manualChecks ?? 0,
+                row.fetches ?? 0,
+                row.warnings ?? 0,
+                row.requestedHours ?? '–',
+              ]
+            : [
+                timestamp.format(row[0]),
+                label(row),
+                ...[...row.slice(2, 7), row[9]].map((kib) =>
+                  !Number.isFinite(kib) ? '–' : number.format(kib / 1024),
+                ),
+              ];
         for (const value of values) tr.insertCell().textContent = value;
       }
       target.append(table);

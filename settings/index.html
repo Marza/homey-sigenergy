@@ -403,6 +403,7 @@
             <option value="events">Senaste händelser</option>
             <option value="minutes">Minnestopp per minut</option>
             <option value="cpuMinutes">CPU-tid per minut</option>
+            <option value="tibberWrites">CPU för Tibberskrivningar</option>
             <option value="warnings">Senaste varningar</option>
           </select>
           <p class="sub">
@@ -416,6 +417,12 @@
             historiska priser. CPU-tiden summeras per arbetsmoment. Svarstiden omfattar anrop och
             mottagning av svaret. Ett arbete som passerar ett minutskifte redovisas när momentet
             avslutas. Streck betyder att en tid saknas.
+          </p>
+          <p class="sub" id="memoryLogWriteHelp" hidden>
+            Tiderna anges i ms CPU per minut. Cache, journal och synkstatus ingår i momentets
+            totaltid. Varje kolumn summerar tiden i de synkrona skrivanropen. Kontroll omfattar
+            bland annat statusen före hämtningen. Svar omfattar bearbetningen efter hämtningen. Ett
+            streck betyder att skrivtiden saknas.
           </p>
           <div class="table-scroll" id="memoryLogTable"></div>
         </div>
