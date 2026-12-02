@@ -76,6 +76,11 @@ function reset() {
     resources: () => ({ maxRSS: 112 * 1024 }),
   });
   previousRun.cpu.add('planUs', 12500);
+  previousRun.cpu.add('responseUs', 210000);
+  previousRun.cpu.add('responseCacheWriteUs', 81500);
+  previousRun.cpu.add('responseJournalWriteUs', 22000);
+  previousRun.cpu.add('responseSyncWriteUs', 0);
+  previousRun.cpu.add('checkSyncWriteUs', 3000);
   previousRun.cpu.add('requestedHours', 1);
   previousRun.cpu.add('timerChecks');
   previousRun.record('memwarn', { count: 1, limit: 5 });
@@ -230,6 +235,17 @@ const server = http.createServer((req, res) => {
       assert.equal(await cpuCells.nth(2).textContent(), '12,5');
       assert.equal(await cpuCells.nth(8).textContent(), '0');
       assert.equal(await cpuCells.last().textContent(), '1');
+      await page.locator('#memoryLogSeries').selectOption('tibberWrites');
+      const writeTable = page.locator('#memoryLogTable');
+      assert.deepEqual(
+        (await writeTable.locator('tbody tr').first().locator('td').allTextContents()).slice(1),
+        ['Svar', '210', '81,5', '22', '0'],
+      );
+      assert.deepEqual(
+        (await writeTable.locator('tbody tr').last().locator('td').allTextContents()).slice(1),
+        ['Kontroll', '–', '–', '–', '3'],
+      );
+      assert.equal(await page.locator('#memoryLogWriteHelp').isVisible(), true);
       await page.locator('#memoryLogRun').selectOption({ index: 0 });
       await page.getByText('Inga mätningar för detta urval.').waitFor();
       await page.locator('#memoryLogRefresh').click();
