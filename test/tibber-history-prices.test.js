@@ -62,6 +62,19 @@ const response = (data, status = 200, retry) => ({
   headers: { get: () => retry },
   text: async () => JSON.stringify(data),
 });
+const fs = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const testRoot = fs.mkdtempSync(join(tmpdir(), 'tibber-price-tests-'));
+test.after(() => fs.rmSync(testRoot, { recursive: true, force: true }));
+
+// Recreate the settings layout left by the previous release.
+function legacyCache(f) {
+  const snapshot = f.service.readCache();
+  f.data.tibberHistoryPriceSync = f.service.savedSyncState();
+  f.data.tibberHistoryPriceCache = snapshot;
+  return snapshot;
+}
 function fixture(fetchImpl) {
   let now = NOW;
   const data = {
@@ -79,7 +92,9 @@ function fixture(fetchImpl) {
     },
     app: { history: { getSlots: slots } },
   };
+  const directory = fs.mkdtempSync(join(testRoot, 'archive-'));
   const service = new TibberHistoryPrices(homey, {
+    directory,
     now: () => now,
     fetchImpl:
       fetchImpl ||
@@ -94,6 +109,7 @@ function fixture(fetchImpl) {
   });
   return {
     homey,
+    directory,
     data,
     service,
     setNow: (n) => {
@@ -275,7 +291,7 @@ test('sync serializes, preserves good cache on error and respects retry backoff'
   const f = fixture();
   f.service.confirm({ confirmSamePlant: true });
   await Promise.all([f.service.sync(), f.service.sync()]);
-  const c = f.data.tibberHistoryPriceCache;
+  const c = legacyCache(f);
   assert.equal(f.service.status().syncStatus, 'ok');
   await f.service.sync();
   assert.equal(f.data.tibberHistoryPriceCache, c);
@@ -295,7 +311,7 @@ test('a pending fetch overlays the saved result and persists only its terminal e
   const f = fixture();
   f.service.confirm({ confirmSamePlant: true });
   await f.service.sync();
-  const saved = f.data.tibberHistoryPriceSync;
+  const saved = f.service.savedSyncState();
   const now = NOW + 2 * H;
   f.setNow(now);
   const gate = Promise.withResolvers();
@@ -307,17 +323,21 @@ test('a pending fetch overlays the saved result and persists only its terminal e
   const writes = [];
   const set = f.homey.settings.set;
   f.homey.settings.set = (key, value) => {
-    if (key === 'tibberHistoryPriceSync') writes.push(value.status);
+    if (key === 'tibberHistoryPriceCache') writes.push(value.sync.status);
     set(key, value);
   };
   const scheduled = f.service.sync('timer');
   const manual = f.service.sync();
   assert.equal(f.service.status().syncStatus, 'fetching');
   assert.equal(f.service.status().nextAttemptAt, now + H);
-  assert.equal(f.data.tibberHistoryPriceSync, saved);
+  assert.equal(f.service.savedSyncState(), saved);
   assert.deepEqual(writes, []);
   const freshService = () =>
-    new TibberHistoryPrices(f.homey, { now: () => now, fetchImpl: f.service.fetch });
+    new TibberHistoryPrices(f.homey, {
+      directory: f.directory,
+      now: () => now,
+      fetchImpl: f.service.fetch,
+    });
   assert.equal(freshService().status().syncStatus, 'ok');
 
   gate.resolve(response(null, 429, '7200'));
@@ -351,12 +371,16 @@ test('restart retries an interrupted fetch even with a legacy fetching marker', 
   f.service.stop();
   assert.equal(f.service.status().syncStatus, null);
 
-  const restarted = new TibberHistoryPrices(f.homey, { fetchImpl, now: () => NOW });
+  const restarted = new TibberHistoryPrices(f.homey, {
+    directory: f.directory,
+    fetchImpl,
+    now: () => NOW,
+  });
   assert.equal((await restarted.sync('timer')).syncStatus, 'ok');
-  const completed = f.data.tibberHistoryPriceSync;
+  const completed = f.service.savedSyncState();
   gate.resolve(response(null, 429));
   await interrupted;
-  assert.equal(f.data.tibberHistoryPriceSync, completed);
+  assert.equal(f.service.savedSyncState(), completed);
 });
 test('a due sync reads the indexed start once and rounds a partial first hour down', async () => {
   const f = fixture();
@@ -372,7 +396,7 @@ test('a due sync reads the indexed start once and rounds a partial first hour do
   };
   f.service.confirm({ confirmSamePlant: true });
   assert.equal((await f.service.sync()).syncStatus, 'ok');
-  assert.equal(f.data.tibberHistoryPriceCache.rows[0].t, T);
+  assert.equal(f.service.readCache().rows[0].t, T);
   await f.service.sync();
   assert.deepEqual(windows, [[NOW - 32 * 24 * H, NOW]]);
   assert.deepEqual(events, ['tibber-window-start', 'tibber-window-done']);
@@ -444,14 +468,16 @@ test('Tibber CPU attributes settings writes to their enclosing check or response
       homey.app.memoryLog = { cpu, record() {} };
       const journal = new DataDiagnostics(homey.settings, () => NOW, cpu);
       homey.app.dataDiagnostics = journal;
+      const writeDay = service.archive.writeDay.bind(service.archive);
+      service.archive.writeDay = (...args) => {
+        used += 7000;
+        if (failed) throw Error('unavailable');
+        return writeDay(...args);
+      };
       const set = homey.settings.set;
       homey.settings.set = (key, value) => {
-        if (key === 'tibberHistoryPriceCache') {
-          used += 7000;
-          if (failed) throw Error('unavailable');
-        }
         if (key === 'dataGapDiagnostics') used += 11000;
-        if (key === 'tibberHistoryPriceSync') used += 5000;
+        if (['tibberHistoryPriceSync', 'tibberHistoryPriceCache'].includes(key)) used += 5000;
         set(key, value);
       };
       journal.record('app', 'app-started');
@@ -463,14 +489,14 @@ test('Tibber CPU attributes settings writes to their enclosing check or response
       assert.equal(row.checkSyncWriteUs, undefined);
       assert.equal(row.checkCacheWriteUs, undefined);
       assert.equal(row.responseCacheWriteUs, 7000);
-      assert.equal(row.responseJournalWriteUs, 11000);
+      assert.equal(row.responseJournalWriteUs, failed ? 11000 : undefined);
       assert.equal(row.responseSyncWriteUs, 5000);
-      assert.equal(row.responseUs, 23000);
+      assert.equal(row.responseUs, failed ? 23000 : 12000);
       journal.record('grid', 'modbus-timeout');
       await service.sync();
-      assert.equal(row.responseJournalWriteUs, 11000);
+      assert.equal(row.responseJournalWriteUs, failed ? 11000 : undefined);
       assert.equal(row.checkSyncWriteUs, undefined);
-      assert.equal(row.responseUs, 23000);
+      assert.equal(row.responseUs, failed ? 23000 : 12000);
     });
   }
 });
@@ -650,7 +676,7 @@ test('successful historical prices refresh after a new closed hour and upgrade o
   f.service.confirm({ confirmSamePlant: true });
   await f.service.sync();
   assert.equal(f.service.status().nextAttemptAt, NOW + H + 5 * 60000);
-  f.data.tibberHistoryPriceSync.nextAttemptAt = NOW + 24 * H;
+  f.service.savedSyncState().nextAttemptAt = NOW + 24 * H;
   assert.equal(f.service.status().nextAttemptAt, NOW + H + 5 * 60000);
   f.setNow(NOW + H + 4 * 60000);
   await f.service.sync();
@@ -668,7 +694,7 @@ test('partial price replies preserve previously reported directions, accept corr
   f.service.confirm({ confirmSamePlant: true });
   await f.service.sync();
   // Corrections to a previously complete hour arrive during a full reconciliation.
-  f.data.tibberHistoryPriceCache.lastFullFetchAt = NOW - 24 * H;
+  f.data.tibberHistoryPriceCache.cache.lastFullFetchAt = NOW - 24 * H;
   f.setNow(NOW + H + 5 * 60000);
   f.service.fetch = async (_u, o) =>
     response({
@@ -677,7 +703,7 @@ test('partial price replies preserve previously reported directions, accept corr
         : { viewer: { homes: [{ id: 'synthetic-home' }] } },
     });
   await f.service.sync();
-  const rows = f.data.tibberHistoryPriceCache.rows;
+  const rows = f.service.readCache().rows;
   assert.equal(rows.length, 2);
   assert.equal(rows[0].consumption.price, 1.8);
   assert.equal(rows[0].production.price, -0.2);
@@ -699,7 +725,7 @@ test('network energy is persisted from the existing connection, survives partial
   const f = fixture();
   f.service.confirm({ confirmSamePlant: true });
   await f.service.sync();
-  const first = f.data.tibberHistoryPriceCache;
+  const first = legacyCache(f);
   assert.deepEqual(first.networkEnergy, [{ t: T, importWh: 1000, exportWh: 500 }]);
   delete first.networkEnergy;
   let calls = 0;
@@ -713,7 +739,7 @@ test('network energy is persisted from the existing connection, survives partial
   };
   await f.service.sync();
   assert.equal(calls, 2);
-  assert.deepEqual(f.data.tibberHistoryPriceCache.networkEnergy, [{ t: T, importWh: 1000 }]);
+  assert.deepEqual(f.service.readCache().networkEnergy, [{ t: T, importWh: 1000 }]);
   await f.service.sync();
   assert.equal(calls, 2);
   f.setNow(NOW + H);
@@ -728,8 +754,8 @@ test('network energy is persisted from the existing connection, survives partial
         : { viewer: { homes: [{ id: 'synthetic-home' }] } },
     });
   await f.service.sync();
-  assert.equal(f.data.tibberHistoryPriceCache.networkEnergy[0].importWh, 2000);
-  assert.equal(f.data.tibberHistoryPriceCache.networkEnergy[0].exportWh, 500);
+  assert.equal(f.service.readCache().networkEnergy[0].importWh, 2000);
+  assert.equal(f.service.readCache().networkEnergy[0].exportWh, 500);
   f.setNow(NOW + 2 * H);
   f.service.fetch = async (_u, o) =>
     response({
@@ -738,7 +764,7 @@ test('network energy is persisted from the existing connection, survives partial
         : { viewer: { homes: [{ id: 'synthetic-home' }] } },
     });
   await f.service.sync();
-  assert.equal(f.data.tibberHistoryPriceCache.networkEnergy[0].importWh, 2000);
+  assert.equal(f.service.readCache().networkEnergy[0].importWh, 2000);
 });
 
 function historicalSource(hours, modify = () => {}) {
@@ -771,12 +797,13 @@ test('hourly sync requests one new hour after restart and periodically reconcile
   const f = historicalSource(443, (p, from) => {
     if (corrected && from === f.first) p.consumption.nodes[0] = node(from, 'consumption', 1.8);
   });
-  const cache = () => f.data.tibberHistoryPriceCache;
+  const cache = () => f.service.readCache(f.service.session().revision, Number.MAX_SAFE_INTEGER);
   await f.service.sync();
   assert.deepEqual(f.calls.splice(0), ['home', [f.first, NOW]]);
   corrected = true;
   let now = NOW + H + 5 * 60000;
   const restarted = new TibberHistoryPrices(f.homey, {
+    directory: f.directory,
     fetchImpl: f.service.fetch,
     now: () => now,
   });
@@ -797,7 +824,7 @@ test('hourly sync requests one new hour after restart and periodically reconcile
 test('sparse price and volume holes are requested together under one home check; failures publish no partial batch', async () => {
   const f = historicalSource(12);
   await f.service.sync();
-  const c = f.data.tibberHistoryPriceCache;
+  const c = legacyCache(f);
   const t = f.first;
   delete c.rows[1].consumption;
   delete c.networkEnergy[2].exportWh;
@@ -826,22 +853,22 @@ test('sparse price and volume holes are requested together under one home check;
     [NOW, NOW + 2 * H],
   ]);
   assert.equal(f.service.status().syncStatus, 'ok');
-  assert.deepEqual(f.data.tibberHistoryPriceCache.retryPriceHours, []);
-  assert.equal(f.data.tibberHistoryPriceCache.rows.length, 14);
+  assert.deepEqual(f.service.readCache().retryPriceHours, []);
+  assert.equal(f.service.readCache().rows.length, 14);
 });
 
 test('fragmented cache bounds requests, prunes expired data and reconciles deferred gaps', async () => {
   const hours = 32 * 24;
   const f = historicalSource(hours);
   await f.service.sync();
-  const c = f.data.tibberHistoryPriceCache;
+  const c = legacyCache(f);
   for (const i of [31, 33, 35, 37, 39, 41]) delete c.rows[i].production;
   f.calls.length = 0;
   f.setNow(NOW + H + 300000);
   await f.service.sync();
   assert.equal(f.calls.length, 5); // selected home plus four disjoint one-hour pages
   assert.ok(f.calls.slice(1).every(([from, to]) => to - from === H));
-  const next = f.data.tibberHistoryPriceCache;
+  const next = f.service.readCache();
   assert.equal(next.rows[0].t, f.first + H);
   assert.equal(next.networkEnergy[0].t, f.first + H);
   assert.equal(next.rows.length, hours);
@@ -849,29 +876,29 @@ test('fragmented cache bounds requests, prunes expired data and reconciles defer
   f.setNow(NOW + 24 * H + 300000);
   await f.service.sync();
   assert.equal(f.service.status().syncStatus, 'ok');
-  assert.equal(f.data.tibberHistoryPriceCache.rows.length, hours);
+  assert.equal(f.service.readCache().rows.length, hours);
 });
 
 test('an older cache initializes its full-pass timestamp on upgrade and a same-hour retry skips HTTP when complete', async () => {
   const f = historicalSource(5);
   await f.service.sync();
-  const c = f.data.tibberHistoryPriceCache;
+  const c = legacyCache(f);
   delete c.lastFullFetchAt;
   delete c.retryPriceHours;
   f.calls.length = 0;
   f.setNow(NOW + H + 300000);
   await f.service.sync();
   assert.deepEqual(f.calls.splice(0), ['home', [f.first, NOW + H]]);
-  const updated = f.data.tibberHistoryPriceCache;
+  const updated = legacyCache(f);
   delete f.data.tibberHistoryPriceSync; // e.g. restart between cache and scheduling writes
   await f.service.sync();
   assert.deepEqual(f.calls, []);
-  assert.equal(f.data.tibberHistoryPriceCache, updated);
+  assert.deepEqual(f.service.readCache(), updated);
   assert.equal(f.service.status().syncStatus, 'ok');
-  delete f.data.tibberHistoryPriceSync;
+  delete f.data.tibberHistoryPriceCache.sync;
   f.homey.app.history.getIndexedQuarterStart = () => NOW;
   await f.service.sync();
-  const narrowed = f.data.tibberHistoryPriceCache;
+  const narrowed = f.service.readCache();
   assert.deepEqual(f.calls, []);
   assert.equal(narrowed.fetchedAt, updated.fetchedAt);
   assert.deepEqual(
@@ -882,4 +909,99 @@ test('an older cache initializes its full-pass timestamp on upgrade and a same-h
     narrowed.networkEnergy.map((r) => r.t),
     [NOW],
   );
+});
+
+test('day archive publishes only changed UTC days and skips routine success journal writes', async () => {
+  let correct = false;
+  const f = historicalSource(55, (payload, from) => {
+    if (correct && from === f.first) payload.consumption.nodes[0] = node(from, 'consumption', 1.8);
+  });
+  const minutes = [];
+  f.homey.app.memoryLog = {
+    record() {},
+    cpu: new OperationCpu(
+      minutes,
+      () => NOW,
+      () => 0,
+    ),
+  };
+  const events = [];
+  f.homey.app.dataDiagnostics = { record: (_source, reason) => events.push(reason) };
+  await f.service.sync();
+  const root = () => f.data.tibberHistoryPriceCache;
+  const initial = root();
+  assert.equal(initial.format, 'tibber-days-v1');
+  assert.equal(initial.rows, undefined);
+  const bytes = minutes[0].dayFileBytes;
+  assert.ok(bytes > 0);
+  assert.equal(minutes[0].changedHours, 55);
+  assert.equal(minutes[0].receivedHours, 55);
+  const forceFull = () => {
+    root().cache.lastFullFetchAt = NOW - 24 * H;
+    root().sync = null;
+  };
+  forceFull();
+  await f.service.sync();
+  assert.deepEqual(root().days, initial.days);
+  assert.equal(minutes[0].dayFileBytes, bytes);
+  assert.equal(minutes[0].changedHours, 55);
+  correct = true;
+  forceFull();
+  await f.service.sync();
+  const changedDays = Object.keys(root().days).filter(
+    (day) => root().days[day].hash !== initial.days[day].hash,
+  );
+  assert.deepEqual(changedDays, [String(Math.floor(f.first / (24 * H)))]);
+  assert.equal(minutes[0].changedHours, 56);
+  assert.equal(minutes[0].dayFileBytes, bytes + root().days[changedDays[0]].bytes);
+  assert.deepEqual(events, []);
+  const fetch = f.service.fetch;
+  forceFull();
+  f.service.fetch = async () => response({}, 429, '3600');
+  await f.service.sync();
+  assert.equal(root().sync.status, 'rate-limited');
+  f.setNow(NOW + H);
+  f.service.fetch = fetch;
+  await f.service.sync();
+  f.setNow(NOW + 2 * H + 300000);
+  await f.service.sync();
+  assert.deepEqual(events, ['prices-rate-limited', 'prices-updated']);
+});
+
+test('failed staging or index publication leaves the previous batch readable across restart', async () => {
+  const f = historicalSource(52);
+  await f.service.sync();
+  const initial = legacyCache(f);
+  const archive = f.service.archive;
+  const writeDay = archive.writeDay.bind(archive);
+  let writes = 0;
+  archive.writeDay = (...args) => {
+    if (++writes === 2) throw Error('disk full');
+    return writeDay(...args);
+  };
+  f.setNow(NOW + H + 300000);
+  assert.equal((await f.service.sync()).syncStatus, 'history-fetch-failed');
+  assert.equal(f.data.tibberHistoryPriceCache, initial);
+  archive.writeDay = writeDay;
+  const restart = new TibberHistoryPrices(f.homey, {
+    directory: f.directory,
+    now: () => NOW + 2 * H + 300000,
+    fetchImpl: f.service.fetch,
+  });
+  assert.deepEqual(restart.readCache(), initial);
+  assert.equal((await restart.sync()).syncStatus, 'ok');
+  const before = restart.readCache();
+  f.setNow(NOW + 4 * H);
+  const set = f.homey.settings.set;
+  f.homey.settings.set = (key, value) => {
+    if (value?.sync?.status === 'ok') throw Error('index unavailable');
+    set(key, value);
+  };
+  assert.equal((await f.service.sync()).syncStatus, 'history-fetch-failed');
+  assert.deepEqual(restart.readCache(), before);
+  f.homey.settings.set = set;
+  f.setNow(NOW + 5 * H);
+  assert.equal((await f.service.sync()).syncStatus, 'ok');
+  const days = f.data.tibberHistoryPriceCache.days;
+  assert.equal(fs.readdirSync(f.directory).length, Object.keys(days).length);
 });

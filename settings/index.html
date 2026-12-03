@@ -420,9 +420,11 @@
           </p>
           <p class="sub" id="memoryLogWriteHelp" hidden>
             Tiderna anges i ms CPU per minut. Cache, journal och synkstatus ingår i momentets
-            totaltid. Varje kolumn summerar tiden i de synkrona skrivanropen. Kontroll visar
-            skrivningar när kontrollen avslutas utan hämtning. Svar omfattar bearbetning och
-            slutstatus efter en hämtning. Ett streck betyder att skrivtiden saknas.
+            totaltid. Cache visar tiden för dygnsfilerna och synkstatus omfattar publicering av
+            indexet. Kontroll visar skrivningar när kontrollen avslutas utan hämtning. Svar omfattar
+            bearbetning och slutstatus efter en hämtning. Ändrade timmar omfattar även borttagna
+            timmar. Filstorleken summeras för publicerade dygnsfiler. Noll byte betyder att
+            befintliga filer återanvändes. Ett streck betyder att mätvärdet saknas.
           </p>
           <div class="table-scroll" id="memoryLogTable"></div>
         </div>

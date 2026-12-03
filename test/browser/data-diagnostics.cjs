@@ -77,6 +77,9 @@ function reset() {
   });
   previousRun.cpu.add('planUs', 12500);
   previousRun.cpu.add('responseUs', 210000);
+  previousRun.cpu.add('receivedHours', 1);
+  previousRun.cpu.add('changedHours', 0);
+  previousRun.cpu.add('dayFileBytes', 0);
   previousRun.cpu.add('responseCacheWriteUs', 81500);
   previousRun.cpu.add('responseJournalWriteUs', 22000);
   previousRun.cpu.add('responseSyncWriteUs', 0);
@@ -239,11 +242,11 @@ const server = http.createServer((req, res) => {
       const writeTable = page.locator('#memoryLogTable');
       assert.deepEqual(
         (await writeTable.locator('tbody tr').first().locator('td').allTextContents()).slice(1),
-        ['Svar', '210', '81,5', '22', '0'],
+        ['Svar', '210', '81,5', '22', '0', '1', '1', '0', '0'],
       );
       assert.deepEqual(
         (await writeTable.locator('tbody tr').last().locator('td').allTextContents()).slice(1),
-        ['Kontroll', '–', '–', '–', '3'],
+        ['Kontroll', '–', '–', '–', '3', '–', '–', '–', '–'],
       );
       assert.equal(await page.locator('#memoryLogWriteHelp').isVisible(), true);
       await page.locator('#memoryLogRun').selectOption({ index: 0 });
