@@ -95,6 +95,7 @@ const server = http.createServer((req, res) => {
       set:(key,value,cb)=>{window.syntheticWrites.push(key);window.syntheticSettings[key]=structuredClone(value);setTimeout(()=>cb(null),20);},
       api:(method,url,body,cb)=>{if(method!=='GET')window.syntheticApiWrites.push(url);if(url==='/forecast/solar/config'){window.solarConfig=structuredClone(body);cb(null,body);}
         else if(url.startsWith('/forecast/solar'))cb(null,{accuracy:window.solarConfig?.enabled?(window.solarAccuracy??{daylight:0,adjusted:0,paired:0}):null,config:window.solarConfig,status:window.solarConfig?.enabled?'ok':'off',issued:window.solarConfig?.enabled?[${solarAt}]:[],issue:window.solarConfig?.enabled?(window.solarTestIssue ?? ${JSON.stringify(solar)}):null});
+        else if(url==='/plan/evdc'){if(method==='POST')window.vehicleGoal=body.cancel?null:body;cb(null,{goal:window.vehicleGoal??null,plan:{reason:'phase'}});}
         else if(url==='/forecast/household')cb(null,${JSON.stringify(forecast)});else cb(Error('Synthetic unavailable data'));},
       ready:()=>window.appReady=true
     };document.addEventListener('DOMContentLoaded',()=>{
@@ -175,7 +176,7 @@ const server = http.createServer((req, res) => {
         }
         const fields = await page
           .locator(
-            '.settings-page:visible input:not([type="checkbox"]):not([type="hidden"]), .settings-page:visible select, #settingsCategory:visible',
+            '.settings-page:visible input:not([type="checkbox"]):not([type="hidden"]):visible, .settings-page:visible select, #settingsCategory:visible',
           )
           .evaluateAll((elements) =>
             elements.map((element) => {
@@ -346,6 +347,19 @@ const server = http.createServer((req, res) => {
       assert.equal(await page.locator('#settings-economics').isVisible(), true);
       assert.equal(await page.locator('#econ-export').isVisible(), true);
       assert.deepEqual(await page.evaluate(() => window.syntheticApiWrites), []);
+      await category('household');
+      await page.locator('#evdc-plan').evaluate((d) => (d.open = true));
+      await page.locator('#evdc-mode').selectOption('soc');
+      assert.ok(await page.locator('#evdc-capacity').isEnabled());
+      await page.locator('#evdc-capacity').fill('60');
+      await page.locator('#evdc-target').fill('75');
+      await page.locator('#evdc-departure').fill('2026-12-05T07:00');
+      await page.locator('#evdc-maxKW').fill('12');
+      await page.locator('#evdc-save').click();
+      assert.match(await page.locator('#evdc-result').innerText(), /Inväntar aktuell ström/);
+      assert.equal(await page.evaluate(() => window.vehicleGoal.efficiency), 0.9);
+      await page.locator('#evdc-cancel').click();
+      assert.match(await page.locator('#evdc-result').innerText(), /Inget aktivt laddmål/);
       await category('costs');
       if (process.env.SETTINGS_SCREENSHOTS) {
         fs.mkdirSync(process.env.SETTINGS_SCREENSHOTS, { recursive: true });

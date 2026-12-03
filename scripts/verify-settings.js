@@ -15,6 +15,8 @@ function verifySettings(directory) {
   assert.equal(typeof require(path.resolve(folder, 'data-diagnostics.js')).bind, 'function');
   assert.match(html, /<script src="household-settings.js"/);
   assert.ok(fs.statSync(path.join(folder, 'household-settings.js')).isFile());
+  assert.match(html, /<script src="evdc-plan.js"/);
+  assert.ok(fs.statSync(path.join(folder, 'evdc-plan.js')).isFile());
   assert.match(html, /household-forecast.js/);
   assert.ok(fs.statSync(path.join(folder, 'solar-forecast.js')).isFile());
   assert.doesNotMatch(

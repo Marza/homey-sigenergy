@@ -14,6 +14,7 @@
     <script src="solar-forecast.js"></script>
     <script src="contract-versions.js"></script>
     <script src="household-settings.js"></script>
+    <script src="evdc-plan.js"></script>
     <script src="memory-log.js"></script>
     <script src="grid-day.js"></script>
     <script src="data-diagnostics.js"></script>
@@ -917,6 +918,93 @@
               </button>
               <p id="household-limits-status" role="status" aria-live="polite"></p>
             </fieldset>
+            <details class="settings-details" id="evdc-plan">
+              <summary>Bilens laddplan (EVDC)</summary>
+              <div class="details-body">
+                <p>
+                  Anslut bilen och ange vad den behöver vid avresa. Homey räknar om förslaget i
+                  bakgrunden varje minut. Du ställer själv in laddningen.
+                </p>
+                <form id="evdc-plan-form">
+                  <fieldset>
+                    <legend>Laddmål för den anslutna bilen</legend>
+                    <label class="hy-nostyle"
+                      >Måltyp<select id="evdc-mode" class="hy-nostyle">
+                        <option value="energy">Lägg till energi (kWh)</option>
+                        <option value="soc">Nå en laddnivå (%)</option>
+                      </select></label
+                    >
+                    <label class="hy-nostyle"
+                      ><span id="evdc-target-label">Energi från och med nu (kWh)</span
+                      ><input
+                        id="evdc-target"
+                        class="hy-nostyle"
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max="500"
+                        required
+                    /></label>
+                    <label id="evdc-capacity-label" class="hy-nostyle" hidden
+                      >Användbar batterikapacitet (kWh)<input
+                        id="evdc-capacity"
+                        type="number"
+                        min="1"
+                        max="500"
+                        step="any"
+                        class="hy-nostyle"
+                        disabled
+                    /></label>
+                    <label class="hy-nostyle"
+                      >Avresa (svensk tid, hel kvart inom 48 timmar)<input
+                        type="datetime-local"
+                        step="900"
+                        required
+                        class="hy-nostyle"
+                        id="evdc-departure"
+                    /></label>
+                    <label class="hy-nostyle"
+                      >Maximal DC-laddeffekt för bilen och laddaren (kW)<input
+                        id="evdc-maxKW"
+                        type="number"
+                        step="any"
+                        min="0.1"
+                        max="350"
+                        class="hy-nostyle"
+                        required
+                    /></label>
+                    <label class="hy-nostyle"
+                      >Antagen laddverkningsgrad (%)<input
+                        id="evdc-efficiency"
+                        value="90"
+                        type="number"
+                        min="50"
+                        max="100"
+                        step="any"
+                        class="hy-nostyle"
+                        required
+                    /></label>
+                    <label class="hy-nostyle"
+                      >Hur belastar laddningen nätfaserna?<select
+                        id="evdc-phases"
+                        class="hy-nostyle"
+                      >
+                        <option value="1">Okänt eller enfas</option>
+                        <option value="3">Jämnt fördelad trefas</option>
+                      </select></label
+                    >
+                    <button type="submit" class="hy-nostyle" id="evdc-save">
+                      Spara nytt laddmål
+                    </button>
+                  </fieldset>
+                </form>
+                <button type="button" class="hy-nostyle" id="evdc-cancel" hidden>
+                  Avsluta laddplanen
+                </button>
+                <p role="status" id="evdc-message"></p>
+                <div id="evdc-result"></div>
+              </div>
+            </details>
           </section>
           <section
             id="settings-costs"
@@ -2577,6 +2665,7 @@
         HouseholdForecastView.bind(Homey);
         globalThis.SolarForecastView?.bind(Homey);
         HouseholdSettings.bind(Homey);
+        globalThis.EvdcPlanView?.bind(Homey);
         globalThis.MemoryLogView?.bind(Homey);
         globalThis.GridDayView?.bind(Homey);
         DataDiagnosticsSettings.bind(Homey);

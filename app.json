@@ -89,6 +89,8 @@
       "path": "/diagnostics/data-gaps",
       "public": false
     },
+    "getEvdcPlan": { "method": "GET", "path": "/plan/evdc", "public": false },
+    "configureEvdcPlan": { "method": "POST", "path": "/plan/evdc", "public": false },
     "getSolarForecast": { "method": "GET", "path": "/forecast/solar", "public": false },
     "configureSolarForecast": {
       "method": "POST",

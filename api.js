@@ -8,7 +8,29 @@ const {
 } = require('./lib/pricing/contract-timeline');
 const { getEnergyHistory } = require('./lib/pricing/energy-history');
 const { getCounterDiagnostics } = require('./lib/energy/diagnostics');
+const { KEY, configureGoal } = require('./lib/charging/evdc-goal');
+function vehicleReport(homey) {
+  const goal = homey.settings.get(KEY);
+  if (!goal) return { goal: null };
+  const { mode, target, capacity, departure, maxKW, efficiency, phases } = goal;
+  const report = homey.app.batteryPlan,
+    now = Date.now();
+  const recent = report && report.now <= now && now - report.now <= 120000;
+  return {
+    goal: { mode, target, capacity, departure, maxKW, efficiency, phases },
+    calculatedAt: recent ? report.now : null,
+    plan: recent ? (report.vehiclePlan ?? null) : null,
+  };
+}
 module.exports = {
+  getEvdcPlan({ homey }) {
+    return vehicleReport(homey);
+  },
+  configureEvdcPlan({ homey, body }) {
+    configureGoal(homey.settings, body);
+    homey.app.refreshBatteryPlan();
+    return vehicleReport(homey);
+  },
   getMemoryLog({ homey }) {
     return homey.app.memoryLog.report();
   },

@@ -125,6 +125,7 @@ module.exports = class SigenergyDevice extends Homey.Device {
           Number(settings.energyCounterEpoch || 0),
       };
       sources[key] = {
+        ...(key === 'evdc' ? { binding: this.chargers[key].binding } : {}),
         configured: !!host,
         enabled,
         since,
@@ -511,6 +512,12 @@ module.exports = class SigenergyDevice extends Homey.Device {
         errors: dc && charger.socError ? { ...errors, soc: charger.socError } : errors,
         readAt: new Date(powerReadAt).toISOString(),
       });
+      if (dc && values.state === 0 && charger.vehicleState !== 0) {
+        const goal = this.homey.settings.get('evdcChargeGoal');
+        if (goal && !goal.disconnected && goal.binding === charger.binding && goal.end > Date.now())
+          this.homey.settings.set('evdcChargeGoal', { ...goal, disconnected: true });
+      }
+      if (dc) charger.vehicleState = values.state;
       await this.publishChargerCapabilities(profile.capabilities, liveValues);
     } finally {
       charger.polling = false;
