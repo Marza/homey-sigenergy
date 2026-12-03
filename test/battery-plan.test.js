@@ -635,3 +635,67 @@ test('rolling battery plans reuse unchanged Stockholm days and re-read repaired 
   db.set(indexKey, good);
   assert.equal(plan(midnight + Q + 1000).plan.length, 96);
 });
+
+test('active vehicle goal replaces DC history, retains AC and shares phase and import headroom', () => {
+  const { data, slots, first, now, report } = fixture();
+  const binding = 'ab'.repeat(12),
+    stamped = new Date(now).toISOString();
+  Object.assign(data.sourceConfig, {
+    evdc: { binding, configured: true, enabled: true },
+    evac: { enabled: true },
+  });
+  data.evdcChargeGoal = {
+    mode: 'energy',
+    target: 0.9,
+    total: 100,
+    session: 0,
+    end: first + 2 * Q,
+    binding,
+    efficiency: 0.9,
+    phases: 3,
+    maxKW: 10,
+  };
+  data.lastEvdc = {
+    state: 5,
+    totalChargedKWh: 100,
+    sessionKWh: 0,
+    powerW: 0,
+    soc: 47,
+    readAt: stamped,
+  };
+  data.gridPhaseCurrent = { binding, state: 'ok', at: now, amps: [1, 2, 3] };
+  data.householdImportLimits = { mainFuseA: 25, importLimitKW: 17.3 };
+  data.batteryTelemetry.values.chargePowerLimitKW = 0;
+  data.batteryTelemetry.values.dischargePowerLimitKW = 0;
+  for (const row of slots.slice(0, 2)) {
+    Object.assign(row.fieldCoverageMs, { evW: Q, evacW: Q });
+    Object.assign(row, {
+      evWh: 2500,
+      evacWh: 500,
+      phaseCurrent: { grid: { ms: Q, binding, peakA: [3, 3, 3], ampMs: [Q, Q, Q] } },
+    });
+  }
+  const r = report();
+  assert.equal(r.vehiclePlan.delivered, 0.9);
+  assert.deepEqual(
+    r.plan.map((q) => q.gridImportKW),
+    [6, 2],
+  );
+  data.gridPhaseCurrent.amps = [25, 1, 1];
+  assert.deepEqual(
+    report().plan.map((q) => q.gridImportKW),
+    [2, 6],
+  );
+  data.gridPhaseCurrent.at = now - 31000;
+  assert.equal(report().vehiclePlan.reason, 'phase');
+  data.gridPhaseCurrent.at = now;
+  data.lastEvdc.readAt = new Date(now - 300000).toISOString();
+  assert.equal(report().vehiclePlan.reason, 'telemetry');
+  assert.equal(report().plan[0].gridImportKW, 12);
+  data.lastEvdc.readAt = stamped;
+  data.backupStatus.mode = 'off-grid';
+  assert.equal(report().vehiclePlan.reason, 'grid');
+  data.backupStatus.mode = 'on-grid';
+  delete data.householdImportLimits.mainFuseA;
+  assert.equal(report().vehiclePlan.reason, 'limits');
+});

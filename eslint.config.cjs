@@ -42,6 +42,7 @@ module.exports = [
       'settings/household-forecast.js',
       'settings/solar-forecast.js',
 
+      'settings/evdc-plan.js',
       'settings/household-settings.js',
       'settings/data-diagnostics.js',
       'settings/grid-day.js',

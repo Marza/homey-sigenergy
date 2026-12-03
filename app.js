@@ -106,6 +106,7 @@ module.exports = class SigenergyApp extends Homey.App {
     this.settingsChanged = (key) => {
       if (
         [
+          'evdcChargeGoal',
           'householdImportLimits',
           'costContractTimeline',
           'tibberToken',
@@ -318,10 +319,14 @@ module.exports = class SigenergyApp extends Homey.App {
   syncBackupAdvisories() {
     const advisory = this.getBackupAdvisory();
     if (advisory.mode === 'off-grid') this.checkpointBatteryPlan(null);
-    if (advisory.restricted && this.batteryPlan?.plan.length) {
+    if (
+      advisory.restricted &&
+      (this.batteryPlan?.plan.length || this.batteryPlan?.vehiclePlan?.quarters)
+    ) {
       this.batteryPlan = {
         ...this.batteryPlan,
         plan: [],
+        ...(this.batteryPlan.vehiclePlan ? { vehiclePlan: { reason: 'grid' } } : {}),
         reason: 'grid',
         liveSoc: advisory.batterySoc,
       };
