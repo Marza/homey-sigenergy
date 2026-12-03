@@ -681,6 +681,30 @@ test('active vehicle goal replaces DC history, retains AC and shares phase and i
     r.plan.map((q) => q.gridImportKW),
     [6, 2],
   );
+  // The recurring path uses the same stationary-plan inputs even when the
+  // connected car has no one-off session anchor.
+  const once = data.evdcChargeGoal;
+  delete data.evdcChargeGoal;
+  data.chargingConfig = {
+    usableBatteryKWh: 90,
+    maxChargingPowerKW: 10,
+    chargingEfficiency: 0.9,
+    phases: 3,
+    minimumSoc: 0,
+    minimumDeadline: '07:00',
+    dailyTargets: Object.fromEntries(
+      ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((k) => [
+        k,
+        { enabled: k === 'sun', time: '11:45', soc: 48 },
+      ]),
+    ),
+  };
+  const weekly = report();
+  assert.equal(weekly.vehiclePlan.source, 'weekly');
+  assert.equal(weekly.vehiclePlan.delivered, 0.9);
+  assert.deepEqual(weekly.plan, r.plan);
+  delete data.chargingConfig;
+  data.evdcChargeGoal = once;
   data.gridPhaseCurrent.amps = [25, 1, 1];
   assert.deepEqual(
     report().plan.map((q) => q.gridImportKW),

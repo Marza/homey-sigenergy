@@ -925,9 +925,89 @@
                   Anslut bilen och ange vad den behöver vid avresa. Homey räknar om förslaget i
                   bakgrunden varje minut. Du ställer själv in laddningen.
                 </p>
+                <form id="evdc-week-form">
+                  <fieldset id="evdc-week-fields" disabled>
+                    <legend>Veckoschema för bilen</legend>
+                    <p>
+                      Välj avresedagar, klockslag och önskad laddnivå. Planen ser 48 timmar framåt.
+                      Tiderna gäller i <span id="evdc-week-zone">Europe/Stockholm</span>.
+                    </p>
+                    <div id="evdc-week-days"></div>
+                    <button class="hy-nostyle" type="button" id="evdc-copy-week">
+                      Kopiera måndag till tis–fre
+                    </button>
+                    <button class="hy-nostyle" type="button" id="evdc-copy-weekend">
+                      Kopiera lördag till söndag
+                    </button>
+                    <details class="settings-details">
+                      <summary>Bilens laddparametrar och dagliga minimum</summary>
+                      <label class="hy-nostyle"
+                        >Användbar batterikapacitet (kWh)<input
+                          class="hy-nostyle"
+                          id="evdc-week-capacity"
+                          type="number"
+                          step="any"
+                          min="0.001"
+                          max="1000"
+                          required
+                      /></label>
+                      <label class="hy-nostyle"
+                        >Maximal DC-laddeffekt (kW)<input
+                          class="hy-nostyle"
+                          id="evdc-week-power"
+                          type="number"
+                          step="any"
+                          min="0.001"
+                          max="350"
+                          required
+                      /></label>
+                      <label class="hy-nostyle"
+                        >Laddverkningsgrad (%)<input
+                          class="hy-nostyle"
+                          id="evdc-week-efficiency"
+                          type="number"
+                          step="any"
+                          min="0.001"
+                          max="100"
+                          required
+                      /></label>
+                      <label class="hy-nostyle"
+                        >Fasfördelning<select class="hy-nostyle" id="evdc-week-phases">
+                          <option value="1">Okänt eller enfas</option>
+                          <option value="3">Jämnt fördelad trefas</option>
+                        </select></label
+                      >
+                      <label class="hy-nostyle"
+                        >Daglig lägsta laddnivå (%)<input
+                          class="hy-nostyle"
+                          id="evdc-week-minimum"
+                          type="number"
+                          step="any"
+                          min="0"
+                          max="100"
+                          required
+                      /></label>
+                      <label class="hy-nostyle"
+                        >Miniminivån ska vara nådd kl.<input
+                          class="hy-nostyle"
+                          id="evdc-week-min-time"
+                          type="time"
+                          required
+                      /></label>
+                      <p>
+                        Miniminivån gäller även dagar utan avresa. Ange 0 % för att stänga av den.
+                      </p>
+                    </details>
+                    <button class="hy-nostyle" type="submit" id="evdc-week-save">
+                      Spara veckoschema
+                    </button>
+                  </fieldset>
+                </form>
+                <p id="evdc-week-message" role="status"></p>
                 <form id="evdc-plan-form">
                   <fieldset>
-                    <legend>Laddmål för den anslutna bilen</legend>
+                    <legend>Engångsmål för den anslutna bilen</legend>
+                    <p>Ett engångsmål gäller före veckoschemat fram till avresan.</p>
                     <label class="hy-nostyle"
                       >Måltyp<select id="evdc-mode" class="hy-nostyle">
                         <option value="energy">Lägg till energi (kWh)</option>
@@ -999,7 +1079,7 @@
                   </fieldset>
                 </form>
                 <button type="button" class="hy-nostyle" id="evdc-cancel" hidden>
-                  Avsluta laddplanen
+                  Ta bort engångsmål
                 </button>
                 <p role="status" id="evdc-message"></p>
                 <div id="evdc-result"></div>

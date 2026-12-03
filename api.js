@@ -8,18 +8,29 @@ const {
 } = require('./lib/pricing/contract-timeline');
 const { getEnergyHistory } = require('./lib/pricing/energy-history');
 const { getCounterDiagnostics } = require('./lib/energy/diagnostics');
-const { KEY, configureGoal } = require('./lib/charging/evdc-goal');
+const week = require('./lib/charging/evdc-week');
+const { KEY, resolveGoal, configureGoal } = require('./lib/charging/evdc-goal');
 function vehicleReport(homey) {
-  const goal = homey.settings.get(KEY);
-  if (!goal) return { goal: null };
-  const { mode, target, capacity, departure, maxKW, efficiency, phases } = goal;
-  const report = homey.app.batteryPlan,
-    now = Date.now();
-  const recent = report && report.now <= now && now - report.now <= 120000;
+  const now = Date.now();
+  const goal = resolveGoal(homey.settings, now);
+  const schedule = homey.settings.get(week.KEY) ?? null;
+  if (!goal) return { goal: null, schedule };
+  const { mode, target, capacity, departure, maxKW, efficiency, phases, source = 'once' } = goal;
+  const report = homey.app.batteryPlan;
+  const p = report?.vehiclePlan;
+  const recent =
+    report &&
+    report.now <= now &&
+    now - report.now <= 120000 &&
+    p?.end === goal.end &&
+    p.target === target &&
+    p.source === source;
   return {
-    goal: { mode, target, capacity, departure, maxKW, efficiency, phases },
+    goal: { mode, target, capacity, departure, maxKW, efficiency, phases, source },
+    schedule,
+    hasOverride: !!homey.settings.get(KEY),
     calculatedAt: recent ? report.now : null,
-    plan: recent ? (report.vehiclePlan ?? null) : null,
+    plan: recent ? p : null,
   };
 }
 module.exports = {
@@ -27,7 +38,8 @@ module.exports = {
     return vehicleReport(homey);
   },
   configureEvdcPlan({ homey, body }) {
-    configureGoal(homey.settings, body);
+    if (body?.schedule) week.saveSchedule(homey.settings, body.schedule);
+    else configureGoal(homey.settings, body);
     homey.app.refreshBatteryPlan();
     return vehicleReport(homey);
   },
