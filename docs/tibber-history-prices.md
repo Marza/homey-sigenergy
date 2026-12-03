@@ -38,6 +38,14 @@ During a fetch, the status API reports `fetching` from memory. The app persists 
 
 Credential/home changes invalidate cached visibility and pending requests, including changes before the app's source listener runs. Shutdown blocks later writes. Errors omit provider response bodies and credentials. Existing GraphQL credentials and caches are not altered. The private API comprises `/tibber/history-prices/status`, `/confirm`, `/components`, `/refresh` under `/tibber/history-prices`, plus `/economics/observed`; all manifest routes use `public: false`.
 
+## Local price archive
+
+Each UTC day has up to 24 hourly price and meter-volume records under `/userdata/tibber-history`. The app stages changed days as private JSON files and publishes their checksums, completion masks, fetch timestamps, unresolved price hours and final sync status in one settings write. The timer can check coverage from this index. Identical replies only advance metadata. Published files are read on demand and obsolete files are removed after the index commit.
+
+On upgrade, readers use the legacy settings cache until the first eligible successful publication. An interrupted migration or failed batch leaves the previous data available. The next successful commit cleans up unreferenced files. The daily full pass still checks for corrections in earlier hours.
+
+The diagnostic journal records failed and partial fetches and the first complete result after a problem for the same source. Routine successful checks update the saved status. The memory log measures the day-file writes, journal and index publication separately. The byte counter includes newly published day payloads, including migration copies. The changed-hour counter counts distinct hours whose prices or meter volumes were added, corrected or expired.
+
 ## Verification
 
 Synthetic tests cover existing-token request headers, home selection and source binding, bounded windows, negative prices, VAT amounts, missing production, duplicate/malformed data, hourly grouping, retry/cache behavior, pending-request invalidation and private routes. Browser checks exercise confirmation, optional components, partial coverage and failure states without account data. Homey build checks verify runtime/UI files and authenticated routes are packaged.

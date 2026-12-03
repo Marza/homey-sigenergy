@@ -18,7 +18,15 @@ globalThis.MemoryLogView = (() => {
         row.responseJournalWriteUs,
         row.responseSyncWriteUs,
       ];
-      if (response.some(Number.isFinite)) rows.push([time, 'Svar', ...response.map(cpuMillis)]);
+      if (response.some(Number.isFinite))
+        rows.push([
+          time,
+          'Svar',
+          ...response.map(cpuMillis),
+          ...[row.requestedHours, row.receivedHours, row.changedHours, row.dayFileBytes].map((n) =>
+            Number.isFinite(n) ? number.format(n) : '–',
+          ),
+        ]);
       if ([row.checkCacheWriteUs, row.checkSyncWriteUs].some(Number.isFinite)) {
         rows.push([
           time,
@@ -27,6 +35,10 @@ globalThis.MemoryLogView = (() => {
           cpuMillis(row.checkCacheWriteUs),
           '–',
           cpuMillis(row.checkSyncWriteUs),
+          '–',
+          '–',
+          '–',
+          '–',
         ]);
       }
     }
@@ -101,7 +113,18 @@ globalThis.MemoryLogView = (() => {
       table.setAttribute('aria-label', series.selectedOptions[0].textContent);
       const header = table.createTHead().insertRow();
       const columns = writes
-        ? ['Tid', 'Moment', 'Totalt (ms)', 'Tibbercache', 'Diagnostikjournal', 'Synkstatus']
+        ? [
+            'Tid',
+            'Moment',
+            'Totalt (ms)',
+            'Tibbercache',
+            'Diagnostikjournal',
+            'Synkstatus',
+            'Begärda timmar',
+            'Mottagna timmar',
+            'Ändrade timmar',
+            'Dygnsfiler (byte)',
+          ]
         : cpu
           ? [
               'Tid',

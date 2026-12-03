@@ -102,19 +102,17 @@ test('meter demand ranks real hourly import on distinct days without quarter-hou
     calculateDemandCharge([], tariff, '2026-11', { meterHours: [...state.hours, state.hours[0]] }),
   );
 });
-test('runtime binding prevents stale/wrong-home reference while preserving inverter history', () => {
+test('runtime binding prevents stale/wrong-home reference while preserving inverter history', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: to });
   const file = path.join(__dirname, '../app.js'),
     requireApp = createRequire(file),
     module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
     module,
+    Date,
     require: (id) => (id === 'homey' ? { App: class {} } : requireApp(id)),
   });
-  const state = normalizeConsumption([row(from)], {
-      ...metadata,
-      to: Math.floor(Date.now() / 3600000) * 3600000,
-      fetchedAt: new Date().toISOString(),
-    }).state,
+  const state = normalizeConsumption([row(from)], metadata).state,
     values = {
       sourceConfig: { tibber: { revision: 'revision' } },
       demandTariff: tariff,
@@ -134,11 +132,7 @@ test('runtime binding prevents stale/wrong-home reference while preserving inver
   assert.equal(app.getMeterDemandCharge('2026-11').status, 'not-configured');
 });
 test('widget exposes only matching reference summaries, never the imported household time series', () => {
-  const state = normalizeConsumption([row(from)], {
-      ...metadata,
-      to: Math.floor(Date.now() / 3600000) * 3600000,
-      fetchedAt: new Date().toISOString(),
-    }).state,
+  const state = normalizeConsumption([row(from)], metadata).state,
     values = {
       sourceConfig: { tibber: { revision: 'revision' } },
       tibberConsumptionHistory: state,
