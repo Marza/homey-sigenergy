@@ -19,7 +19,8 @@ function values() {
       weekdays: [1, 2, 3, 4, 5],
       peakCount: 5,
       distinctDays: true,
-      rateSekPerKw: 100,
+      rateSekPerKw: mode === 'zero-rate' ? 0 : 100,
+      ...(mode === 'off-season' ? { months: [6] } : {}),
     };
   const result = {
     month: currentMonth(new Date(now)),
@@ -181,11 +182,25 @@ const server = http.createServer((req, res) => {
     ]) {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: scheme });
-      for (const scenario of ['meter', 'local', 'partial-local', 'stale', 'no-tariff', 'failure']) {
+      for (const scenario of [
+        'meter',
+        'local',
+        'partial-local',
+        'stale',
+        'no-tariff',
+        'zero-rate',
+        'off-season',
+        'failure',
+      ]) {
         mode = scenario;
         await page.goto(`http://127.0.0.1:${server.address().port}/`);
         await page.waitForFunction(() => window.appReady);
         const source = await page.locator('#monthlySource').textContent();
+        assert.equal(
+          await page.locator('#monthly-demand').isVisible(),
+          !['no-tariff', 'zero-rate', 'off-season', 'failure'].includes(mode),
+        );
+        assert.equal(await page.locator('.plant').isVisible(), true);
         if (mode === 'meter') {
           assert.match(source, /Tibber/);
           assert.equal(await page.locator('#updated').textContent(), '13:00:00');

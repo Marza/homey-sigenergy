@@ -44,7 +44,7 @@
           <span>Senaste anläggningsavläsning</span><span id="updated">Läser data…</span>
         </div>
       </section>
-      <section class="demand" id="monthly-demand" aria-labelledby="demand-title">
+      <section class="demand" id="monthly-demand" aria-labelledby="demand-title" hidden>
         <h2 id="demand-title">Månadens effektavgift</h2>
         <dl class="demand-totals">
           <div>
@@ -161,10 +161,12 @@
               ? ` · ${coverage.completeHours}/${coverage.expectedHours} mättimmar · ${coverage.missingHours} saknade · ${coverage.pendingHours} återstående`
               : ' · Månadstäckning okänd';
           get('demandTariff', (tariffError, tariff) => {
+            const card = document.getElementById('monthly-demand');
             const comparison = document.getElementById('local-comparison');
             comparison.hidden = true;
             set('meterFeeLabel', 'Preliminär avgift');
-            const clear = (message) => {
+            const clear = (message, hideCard = false) => {
+              card.hidden = hideCard;
               for (const id of ['demandKw', 'demandSek', 'meterKw', 'meterSek']) set(id, '–');
               set('demandState', message);
               set('meterState', message);
@@ -179,7 +181,7 @@
               return;
             }
             if (!tariff) {
-              clear('Konfigurera effektavgift i appinställningarna');
+              clear('Konfigurera effektavgift i appinställningarna', true);
               return;
             }
             try {
@@ -188,13 +190,18 @@
               clear('Ogiltig tariff: ' + error.message);
               return;
             }
+            if (tariff.rateSekPerKw === 0) {
+              clear('Effektpriset är 0 kr/kW', true);
+              return;
+            }
             if (
               tariff.months &&
               !tariff.months.includes(Number(TariffConfig.currentMonth().slice(5)))
             ) {
-              clear('Tariffen gäller inte denna månad');
+              clear('Tariffen gäller inte denna månad', true);
               return;
             }
+            card.hidden = false;
             const validEstimate = (r, error) =>
               !error &&
               TariffConfig.matchesResult(r, tariff) &&

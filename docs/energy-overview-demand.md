@@ -1,6 +1,6 @@
 # Demand charges in Energy overview
 
-The monthly demand-charge card in the Dashboard widget shows the **current-month provisional amount**. The source label is explicit:
+The monthly demand-charge card in the Dashboard widget shows the **current-month provisional amount**. The card is hidden when no tariff is configured, the saved rate is zero, or the current month in Stockholm is outside the configured season. During an applicable month the card remains visible outside tariff hours and while waiting for peak data. The source label is explicit:
 
 - A matching Tibber meter reference is preferred when enough configured peaks are available.
 - If that reference is unavailable, a matching provisional Sigenergy calculation can be shown as a **local estimate**.

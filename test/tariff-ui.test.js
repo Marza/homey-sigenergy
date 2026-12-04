@@ -231,13 +231,16 @@ test('widget clears missing/invalid/read-error/off-season and old-month estimate
   assert.equal(v.element('demandKw').textContent, '–');
   v.values.demandTariff = { ...tariff, months: [6] };
   v.refresh();
+  assert.equal(v.element('monthly-demand').hidden, true);
   assert.match(v.element('demandState').textContent, /gäller inte/);
   v.values.demandTariff = { ...tariff, peakCount: 0 };
   v.refresh();
+  assert.equal(v.element('monthly-demand').hidden, false);
   assert.match(v.element('demandState').textContent, /Ogiltig/);
   assert.equal(v.element('demandPeakLabel').textContent, 'Medel av timtoppar');
   v.values.demandTariff = null;
   v.refresh();
+  assert.equal(v.element('monthly-demand').hidden, true);
   assert.match(v.element('demandState').textContent, /Konfigurera/);
   v.values.demandTariff = tariff;
   v.failedReads.add('demandTariff');
@@ -445,6 +448,7 @@ test('first-day peaks and their provisional fee show immediately, including zero
     assert.equal(v.element('demandKw').textContent, kw + ' kW');
     assert.equal(v.element('meterKw').textContent, kw + ' kW');
     assert.equal(v.element('demandSek').textContent, kw * 100 + ' kr');
+    assert.equal(v.element('monthly-demand').hidden, false);
     assert.equal(v.element('meterSek').textContent, kw * 100 + ' kr');
     assert.match(v.element('meterFeeLabel').textContent, /hittills/);
     assert.match(v.element('meterState').textContent, /1 av 5 olika mätdagar/);
@@ -519,7 +523,8 @@ test('partial fee uses the observed mean and matching saved rate while backend c
     v.values.demandTariff = { ...tariff, rateSekPerKw: rate };
     v.values.demandEstimate = { ...r, tariffKey: tariffKey(v.values.demandTariff) };
     v.refresh();
-    assert.equal(v.element('meterSek').textContent, rate === 0 ? '0 kr' : '–');
+    assert.equal(v.element('monthly-demand').hidden, rate === 0);
+    assert.equal(v.element('meterSek').textContent, '–');
     if (rate !== 0) assert.match(v.element('meterState').textContent, /kunde inte beräknas/);
   }
 });
