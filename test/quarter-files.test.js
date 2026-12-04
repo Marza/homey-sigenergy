@@ -10,7 +10,6 @@ const { createHash } = require('node:crypto');
 const { QuarterFiles, FILE_FORMAT } = require('../lib/quarter-files');
 const { HistoryStore, SLOT_MS: Q } = require('../lib/history');
 const { historySettings, pack } = require('../lib/packed-history');
-const { getOverview } = require('../widgets/energy-overview/api');
 
 function fixture(t) {
   const dir = fs.mkdtempSync(join(tmpdir(), 'quarter-files-'));
@@ -69,8 +68,6 @@ test('migrate a live archive across DST, read mixed storage, then keep settings 
   ]);
   store = f.boot();
   assert.deepEqual(store.export(), expected);
-  const homey = { app: { history: store }, settings: f.settings };
-  assert.equal(getOverview({ homey }, f.now()).values.historyState.slots.at(-1).t, f.now());
   const hourly = fs
     .readdirSync(join(f.dir, 'quarters-' + f.data.get('quarterFileIdV1')))
     .filter((k) => k.startsWith('quarterHour-'));

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict'),
   http = require('node:http'),
   path = require('node:path');
 const { checkWidgetScroll } = require('./widget-scroll.cjs');
+const { plantDrivers } = require('../widget-helper');
 const { chromium } = require('playwright');
 const { getOverview } = require('../../widgets/energy-overview/api');
 const { tariffKey, currentMonth } = require('../../lib/tariff-config');
@@ -38,6 +39,9 @@ function values() {
   return {
     sourceConfig: {
       tibber: { revision: 'synthetic' },
+      household: { configured: true, enabled: true },
+      evac: { configured: true, enabled: true },
+      evdc: { configured: true, enabled: true },
       nibe: { connectionKey: JSON.stringify(['fixture', 502, 1, 0]) },
       sigenergy: { configured: true, enabled: true, since: new Date(now - 3600000).toISOString() },
     },
@@ -45,20 +49,9 @@ function values() {
     nibeHost: 'fixture',
     nibeStatus: { readAt: new Date(now).toISOString(), readings: { outdoorC: 2 } },
     sigenergyStatus: { readAt: new Date(now).toISOString() },
-    historyState: {
-      schema: 3,
-      slots: [
-        {
-          t: Math.floor(now / 900000) * 900000 - 900000,
-          schema: 2,
-          householdWh: 795,
-          householdCoverageMs: 900000,
-          householdEstimatedMs: 0,
-          counts: { gridW: 1, pvW: 1, soc: 1, essW: 1, evW: 1, evacW: 1 },
-          sum: { gridW: -20, pvW: 840, soc: 72, essW: -2360, evW: 0, evacW: 0 },
-        },
-      ],
-    },
+    householdCounterStatus: { readAt: new Date(now).toISOString(), powerW: 3180 },
+    lastEvac: { readAt: new Date(now).toISOString(), powerW: 0 },
+    lastEvdc: { readAt: new Date(now).toISOString(), powerW: 0 },
     demandTariff: mode === 'no-tariff' ? null : tariff,
     tibberConsumptionArchive: { configRevision: 'synthetic' },
     meterDemandEstimate: ['local', 'partial-local'].includes(mode)
@@ -114,6 +107,15 @@ const server = http.createServer((req, res) => {
     const result = getOverview(
       {
         homey: {
+          drivers: plantDrivers(() => ({
+            readAt: NOW,
+            maxAgeMs: 30000,
+            gridMode: 0,
+            gridW: -20,
+            pvW: 840,
+            essW: -2360,
+            soc: 72,
+          })),
           settings: {
             get: (k) => data[k],
             set: () => {
@@ -186,6 +188,8 @@ const server = http.createServer((req, res) => {
         const source = await page.locator('#monthlySource').textContent();
         if (mode === 'meter') {
           assert.match(source, /Tibber/);
+          assert.equal(await page.locator('#updated').textContent(), '13:00:00');
+          assert.equal(await page.locator('#batteryPower').textContent(), 'Urladdar 2,36 kW');
           assert.equal(await page.locator('#gridMode').textContent(), 'Nätansluten');
           assert.equal(await page.locator('#gridDirection').textContent(), 'Export');
           assert.equal(await page.locator('#grid').textContent(), '0,02 kW');

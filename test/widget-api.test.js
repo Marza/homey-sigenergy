@@ -5,11 +5,13 @@ const fs = require('node:fs'),
   path = require('node:path'),
   vm = require('node:vm');
 const { getOverview } = require('../widgets/energy-overview/api');
+const { plantDrivers } = require('./widget-helper');
 const now = Date.parse('2026-11-13T20:00Z');
-function snapshot(values = {}, failures = []) {
+function snapshot(values = {}, failures = [], plant = null) {
   return getOverview(
     {
       homey: {
+        drivers: plantDrivers(() => plant),
         settings: {
           get(key) {
             if (failures.includes(key)) throw new Error('private failure');
@@ -41,7 +43,7 @@ test('widget manifest is registered without Compose and has only one read-only A
       [137, 80, 78, 71, 13, 10, 26, 10],
     );
 });
-test('snapshot excludes credentials, addresses, unknown fields and all but the latest quarter', () => {
+test('snapshot excludes credentials, addresses, unknown fields and historical readings', () => {
   const secret = 'DO-NOT-EXPOSE';
   const r = snapshot({
     tibberToken: secret,
@@ -92,23 +94,16 @@ test('snapshot excludes credentials, addresses, unknown fields and all but the l
       secret,
     },
   });
-  assert.equal(r.schema, 1);
-  assert.equal(r.values.historyState.slots[0].sum.essW, 4800);
-  assert.equal(r.values.historyState.slots[0].counts.essW, 2);
-  assert.equal(r.values.historyState.slots.length, 1);
-  assert.equal(r.values.historyState.slots[0].t, now);
+  assert.equal(r.schema, 2);
+  assert.equal(r.values.plant, null);
+  assert.equal(r.values.historyState, undefined);
   assert.equal(r.values.nibeStatus.readings.outdoorC, 3);
   assert.equal(r.values.demandEstimate.estimatedSek, 300);
   assert.equal(r.values.tariffOptimization, undefined);
   assert.ok(!JSON.stringify(r).includes(secret));
   assert.ok(!JSON.stringify(r).includes('tibberToken'));
 });
-test('empty, legacy and invalid history and settings failures remain explicit', () => {
-  assert.equal(snapshot().values.historyState.slots.length, 0);
-  assert.equal(snapshot({ historySlots: [{ t: now }] }).values.historyState.slots.length, 1);
-  assert.ok(snapshot({ historyState: { schema: 9, slots: [] } }).errors.includes('historyState'));
-  assert.ok(snapshot({ historySlots: {} }).errors.includes('historyState'));
-  assert.ok(snapshot({}, ['historySlots']).errors.includes('historyState'));
+test('source and settings failures remain explicit', () => {
   const failed = snapshot({}, ['nibeHost', 'demandTariff']);
   assert.equal(failed.sources.sigenergy.usable, false);
   assert.equal(failed.sources.nibe.status, 'error');
@@ -127,6 +122,43 @@ test('empty, legacy and invalid history and settings failures remain explicit', 
     assert.equal(r.sources.sigenergy.error, expected);
     assert.ok(!JSON.stringify(r).includes('private-host'));
   }
+});
+test('most recent independent samples override quarter history and reject missing or expired readings', () => {
+  const enabled = { configured: true, enabled: true };
+  const time = new Date(now).toISOString();
+  const values = {
+    sourceConfig: { sigenergy: enabled, evdc: enabled, evac: enabled, household: enabled },
+    sigenergyStatus: { readAt: time },
+    householdCounterStatus: { readAt: time, powerW: 3100, averageKW: 1.6 },
+    lastEvdc: { readAt: time, powerW: -500 },
+    lastEvac: { readAt: time, powerW: 0 },
+    historySlots: [{ t: now, counts: { gridW: 1 }, sum: { gridW: 9999 } }],
+  };
+  const plant = {
+    readAt: now,
+    maxAgeMs: 30000,
+    gridMode: 0,
+    gridW: -20,
+    essW: 0,
+    pvW: 2100,
+    soc: 65.7,
+    secret: 'private',
+  };
+  const live = snapshot(values, [], plant).values;
+  assert.deepEqual(live.plant, { readAt: now, gridW: -20, essW: 0, pvW: 2100, soc: 65.7 });
+  assert.deepEqual([live.houseW, live.dcW, live.acW], [3100, -500, 0]);
+  assert.equal(snapshot(values, [], { ...plant, gridMode: 1 }).values.plant.gridW, null);
+  assert.equal(snapshot(values, [], { ...plant, essW: null }).values.plant.soc, 65.7);
+  for (const readAt of [now + 1, now - 30001])
+    assert.equal(snapshot(values, [], { ...plant, readAt }).values.plant, null);
+  values.lastEvdc.errors = { powerW: 'failed' };
+  values.lastEvac.readAt = new Date(now - 100000).toISOString();
+  values.householdCounterStatus.powerW = null;
+  const missing = snapshot(values, [], plant).values;
+  assert.deepEqual([missing.houseW, missing.dcW, missing.acW], [null, null, null]);
+  values.lastEvac.readAt = time;
+  assert.equal(snapshot(values, ['evacError'], plant).values.acW, null);
+  assert.equal(snapshot(values, ['evacError'], plant).values.plant.gridW, -20);
 });
 function view() {
   const elements = new Map(),
@@ -192,6 +224,26 @@ function view() {
   };
 }
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+test('widget renders measured battery direction, idle and missing power independently of SoC', async () => {
+  const v = view();
+  const values = {
+    sourceConfig: { sigenergy: { configured: true, enabled: true } },
+    sigenergyStatus: { readAt: new Date(now).toISOString() },
+  };
+  for (const [essW, text] of [
+    [2400, 'Laddar 2,4 kW'],
+    [-1600, 'Urladdar 1,6 kW'],
+    [0, 'Vila 0 kW'],
+    [null, '–'],
+  ]) {
+    const plant = { readAt: now, maxAgeMs: 30000, essW, soc: 65.7 };
+    v.pending.at(-1).resolve(snapshot(values, [], plant));
+    await flush();
+    assert.equal(v.elements.get('batteryPower').textContent, text);
+    assert.equal(v.elements.get('soc').textContent, '65,7 %');
+    v.timers[0]();
+  }
+});
 test('actual widget bridge needs no settings API, handles network failure/recovery and resizes', async () => {
   const v = view();
   assert.equal(v.ready, 0);
@@ -205,7 +257,7 @@ test('actual widget bridge needs no settings API, handles network failure/recove
   v.pending[1].resolve(snapshot());
   await flush();
   assert.equal(v.ready, 1);
-  assert.equal(v.elements.get('state').textContent, 'Ingen historik');
+  assert.equal(v.elements.get('state').textContent, 'Ingen aktuell anläggningsavläsning');
   assert.ok(v.heights.every((h) => h === 722));
   v.timers[0]();
   v.pending[2].resolve({ schema: 9 });
@@ -217,10 +269,10 @@ test('late API responses cannot replace a newer refresh', async () => {
   v.timers[0]();
   v.pending[1].resolve(snapshot());
   await flush();
-  assert.equal(v.elements.get('state').textContent, 'Ingen historik');
+  assert.equal(v.elements.get('state').textContent, 'Ingen aktuell anläggningsavläsning');
   v.pending[0].reject(new Error('old failure'));
   await flush();
-  assert.equal(v.elements.get('state').textContent, 'Ingen historik');
+  assert.equal(v.elements.get('state').textContent, 'Ingen aktuell anläggningsavläsning');
 });
 
 test('hung API requests time out and a late response cannot restore stale values', async () => {
@@ -234,7 +286,7 @@ test('hung API requests time out and a late response cannot restore stale values
   v.timers[0]();
   v.pending[1].resolve(snapshot());
   await flush();
-  assert.equal(v.elements.get('state').textContent, 'Ingen historik');
+  assert.equal(v.elements.get('state').textContent, 'Ingen aktuell anläggningsavläsning');
 });
 
 test('widget omits arbitrary peak metadata and preserves zero/unknown selection counts', () => {

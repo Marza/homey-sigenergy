@@ -26,6 +26,15 @@ function view(file) {
       evdc: { configured: true, enabled: false },
     },
     sigenergyStatus: { readAt },
+    livePlant: {
+      readAt: Date.parse(readAt),
+      maxAgeMs: 30000,
+      gridMode: 0,
+      gridW: 2000,
+      pvW: 1000,
+      soc: 60,
+      essW: -1200,
+    },
     nibeHost: '192.0.2.30',
     nibeStatus: { readAt, readings: { outdoorC: -2 } },
     historyState: {
@@ -83,7 +92,7 @@ function view(file) {
     },
     ready() {},
   };
-  if (file.startsWith('widgets/')) attachWidgetApi(Homey, Clock);
+  if (file.startsWith('widgets/')) attachWidgetApi(Homey, Clock, () => values.livePlant);
   else attachHistoryApi(Homey);
   const html = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const browserCopy = path.join(path.dirname(file), 'source-status.js');
@@ -172,7 +181,7 @@ for (const [file, grid, outdoor] of [
     v.refresh();
     assert.notEqual(v.text(grid), '–');
     if (file.startsWith('widgets/')) assert.match(v.text('batteryPower'), /Urladdar/);
-    v.failures.add('historyState');
+    v.failures.add(file.startsWith('widgets/') ? 'sigenergyStatus' : 'historyState');
     v.refresh();
     assert.equal(v.text(grid), '–');
     if (file.startsWith('widgets/')) assert.equal(v.text('batteryPower'), '–');
@@ -181,6 +190,7 @@ for (const [file, grid, outdoor] of [
     assert.notEqual(v.text(grid), '–');
     if (file.startsWith('widgets/')) assert.match(v.text('batteryPower'), /Urladdar/);
     v.values.historyState.slots = [];
+    v.values.livePlant = null;
     v.refresh();
     assert.equal(v.text(grid), '–');
     if (file.startsWith('widgets/')) assert.equal(v.text('batteryPower'), '–');
