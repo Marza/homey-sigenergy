@@ -211,6 +211,9 @@ const server = http.createServer((req, res) => {
               fullPage: true,
             });
           }
+          assert.equal(await page.locator('#demandSek').isVisible(), false);
+          await page.getByText('Visa underlag', { exact: true }).click();
+          assert.equal(await page.locator('#demandSek').isVisible(), true);
         } else if (mode === 'local') {
           assert.match(source, /Sigenergy/);
           assert.equal(await page.locator('#meterSek').textContent(), '300 kr');
@@ -222,7 +225,9 @@ const server = http.createServer((req, res) => {
             await page.locator('#meterPeakLabel').textContent(),
             /Medel hittills \(3 av 5\)/,
           );
-          await page.getByText('Visa toppar hittills', { exact: true }).click();
+          await page.getByText('Visa underlag', { exact: true }).click();
+          assert.equal(await page.locator('#meterPeaks').isVisible(), true);
+          assert.equal(await page.locator('#local-comparison').isVisible(), false);
           assert.match(await page.locator('#meterPeaks').textContent(), /3 kW/);
         } else if (mode === 'stale') {
           assert.equal(await page.locator('#meterSek').textContent(), '200 kr');

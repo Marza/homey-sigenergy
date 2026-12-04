@@ -44,39 +44,42 @@
           <span>Kvartens medelvärden</span><span id="updated">Läser data…</span>
         </div>
       </section>
-      <section class="recommend" id="monthly-demand">
-        <b>Effektavgift – innevarande månad</b>
-        <small id="monthlySource" role="status">Väntar på månadsunderlag</small>
-        <div class="grid">
-          <div class="tile">
-            <span id="meterPeakLabel">Medel av timtoppar</span><strong id="meterKw">–</strong>
+      <section class="demand" id="monthly-demand" aria-labelledby="demand-title">
+        <h2 id="demand-title">Månadens effektavgift</h2>
+        <dl class="demand-totals">
+          <div>
+            <dt id="meterFeeLabel">Preliminär avgift</dt>
+            <dd id="meterSek">–</dd>
           </div>
-          <div class="tile">
-            <span id="meterFeeLabel">Preliminär effektavgift</span><strong id="meterSek">–</strong>
+          <div>
+            <dt id="meterPeakLabel">Medel av timtoppar</dt>
+            <dd id="meterKw">–</dd>
           </div>
-        </div>
-        <small id="meterState" role="status">Ingen mätarhistorik ännu</small>
-        <details class="peak-details">
-          <summary>Visa toppar hittills</summary>
-          <small class="peak-list" id="meterPeaks">Inga giltiga timtoppar ännu.</small>
-        </details>
-        <small>Månadsbeloppet är preliminärt och kan ändras när fler timmar rapporteras.</small>
-      </section>
-      <section class="recommend">
-        <b>Sigenergy – lokal effektavgift</b>
-        <div class="grid">
-          <div class="tile">
-            <span id="demandPeakLabel">Medel av timtoppar</span><strong id="demandKw">–</strong>
+        </dl>
+        <details class="peak-details demand-foot">
+          <summary>
+            <small id="monthlySource" role="status">Väntar på månadsunderlag</small
+            ><span>Visa underlag</span>
+          </summary>
+          <div class="demand-breakdown">
+            <p id="meterState" role="status">Ingen mätarhistorik ännu</p>
+            <p class="peak-list" id="meterPeaks">Inga giltiga timtoppar ännu.</p>
+            <div id="local-comparison" hidden>
+              <h3>Lokal jämförelse · Sigenergy</h3>
+              <dl class="demand-totals">
+                <div>
+                  <dt id="demandFeeLabel">Lokalt uppskattad avgift</dt>
+                  <dd id="demandSek">–</dd>
+                </div>
+                <div>
+                  <dt id="demandPeakLabel">Medel av timtoppar</dt>
+                  <dd id="demandKw">–</dd>
+                </div>
+              </dl>
+              <p id="demandState" role="status">Tariff och timdata kontrolleras</p>
+              <p class="peak-list" id="demandPeaks">Inga giltiga timtoppar ännu.</p>
+            </div>
           </div>
-          <div class="tile">
-            <span id="demandFeeLabel">Lokalt uppskattad avgift</span
-            ><strong id="demandSek">–</strong>
-          </div>
-        </div>
-        <small id="demandState" role="status">Tariff och timdata kontrolleras</small>
-        <details class="peak-details">
-          <summary>Visa lokala toppar hittills</summary>
-          <small class="peak-list" id="demandPeaks">Inga giltiga timtoppar ännu.</small>
         </details>
       </section>
       <details class="peak-details sources">
@@ -180,11 +183,14 @@
               ? ` · ${coverage.completeHours}/${coverage.expectedHours} mättimmar · ${coverage.missingHours} saknade · ${coverage.pendingHours} återstående`
               : ' · Månadstäckning okänd';
           get('demandTariff', (tariffError, tariff) => {
+            const comparison = document.getElementById('local-comparison');
+            comparison.hidden = true;
+            set('meterFeeLabel', 'Preliminär avgift');
             const clear = (message) => {
               for (const id of ['demandKw', 'demandSek', 'meterKw', 'meterSek']) set(id, '–');
               set('demandState', message);
               set('meterState', message);
-              set('monthlySource', 'Inget giltigt månadsunderlag');
+              set('monthlySource', message);
               set('meterPeaks', 'Inga giltiga timtoppar för aktuell tariff/månad.');
               set('demandPeaks', 'Inga giltiga timtoppar för aktuell tariff/månad.');
             };
@@ -314,11 +320,12 @@
                       ? local
                       : null;
               const fromMeter = meterValid || (!localValid && meterPartial);
+              comparison.hidden = !fromMeter;
               const mean = full ? chosen?.averageKw : chosen?.observedAverageKw;
               const amount = full ? chosen.estimatedSek : chosen ? partialFee(chosen) : null;
               set(
                 'meterFeeLabel',
-                chosen && !full ? 'Preliminär avgift hittills' : 'Preliminär effektavgift',
+                chosen && !full ? 'Preliminär avgift hittills' : 'Preliminär avgift',
               );
               set(
                 'meterPeakLabel',
@@ -431,6 +438,9 @@
           const fail = () => {
             if (current !== request) return;
             request++;
+            document.getElementById('local-comparison').hidden = true;
+            document.getElementById('meterFeeLabel').textContent = 'Preliminär avgift';
+            document.getElementById('meterPeakLabel').textContent = 'Medel av timtoppar';
             document.getElementById('gridMode').textContent = 'Nätläge okänt';
             for (const id of [
               'grid',

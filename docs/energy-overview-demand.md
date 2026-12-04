@@ -1,6 +1,6 @@
 # Demand charges in Energy overview
 
-The first demand-charge section in the Dashboard widget shows the **current-month provisional amount**. The source label is explicit:
+The monthly demand-charge card in the Dashboard widget shows the **current-month provisional amount**. The source label is explicit:
 
 - A matching Tibber meter reference is preferred when enough configured peaks are available.
 - If that reference is unavailable, a matching provisional Sigenergy calculation can be shown as a **local estimate**.
@@ -8,7 +8,7 @@ The first demand-charge section in the Dashboard widget shows the **current-mont
 
 Both sources must match the current Europe/Stockholm month and saved tariff identity. An off-season/invalid/unreadable tariff clears the result. A stale month, changed home binding, read failure or malformed amount cannot retain the previous Tibber value. A usable cached reference keeps its last-fetch time and failed-refresh indication. Missing hours and future eligible hours remain visible; the amount can change as further observations arrive and is not a finalized bill.
 
-The separate **Sigenergy – lokal effektavgift** section retains the locally measured peak estimate. When the saved tariff requires peaks on distinct days, it explains how many of the required days have usable selected peaks. Many hours on only a few days do not satisfy this condition. Both sections provide collapsible selected-peak lists: at most 31 completed, unique hourly timestamps and nonnegative kW values, restricted to the result's Stockholm month. Entries use Swedish local time with UTC offset. Extra metadata, IDs and credentials are omitted; the widget does not receive the full household time series.
+Expand **Visa underlag** to see the selected peaks and coverage. When Tibber supplies the headline amount, the same disclosure includes the local Sigenergy comparison. When the saved tariff requires peaks on distinct days, it explains how many of the required days have usable selected peaks. Many hours on only a few days do not satisfy this condition. Each peak list contains at most 31 completed, unique hourly timestamps and nonnegative kW values, restricted to the result's Stockholm month. Entries use Swedish local time with UTC offset. Extra metadata, IDs and credentials are omitted; the widget does not receive the full household time series.
 
 Presentation does not combine meter hours with inverter quarters, supply missing battery/solar history, alter the tariff calculation, or use Tibber data to fabricate battery savings.
 
