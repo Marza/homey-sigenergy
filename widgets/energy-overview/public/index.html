@@ -9,97 +9,41 @@
     <script src="source-status.js"></script>
     <script src="tariff-config.js"></script>
     <script src="widget-layout.js"></script>
-    <style>
-      :root {
-        color-scheme: light dark;
-      }
-      #widget-content {
-        padding: 14px;
-      }
-      body {
-        font:
-          14px system-ui,
-          sans-serif;
-        padding: 0;
-        color: var(--homey-text-color, #202124);
-        background: var(--homey-background-color, #fff);
-        box-sizing: border-box;
-        overflow-wrap: anywhere;
-      }
-      @media (prefers-color-scheme: dark) {
-        body {
-          color: var(--homey-text-color, #f1f3f4);
-          background: var(--homey-background-color, #202124);
-        }
-      }
-      header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 12px;
-      }
-      small {
-        opacity: 0.7;
-      }
-      .grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 10px;
-      }
-      .tile {
-        border: 1px solid #8885;
-        border-radius: 12px;
-        padding: 10px;
-      }
-      strong {
-        display: block;
-        font-size: 23px;
-        margin-top: 5px;
-      }
-      .recommend {
-        margin-top: 14px;
-      }
-      .recommend .grid {
-        margin-top: 8px;
-      }
-      .peak-details {
-        margin-top: 8px;
-      }
-      .peak-details summary {
-        cursor: pointer;
-        padding: 6px 0;
-      }
-      .peak-list {
-        display: block;
-        white-space: pre-line;
-        line-height: 1.6;
-      }
-      .recommend small {
-        display: block;
-        margin-top: 8px;
-      }
-      footer {
-        margin-top: 12px;
-        font-size: 12px;
-        opacity: 0.8;
-      }
-    </style>
+    <link rel="stylesheet" href="overview.css" />
   </head>
   <body>
     <main id="widget-content">
-      <header><b>SigEnergy</b><small id="updated">Läser data…</small></header>
-      <div class="grid">
-        <div class="tile">Nätimport<strong id="grid">–</strong></div>
-        <div class="tile">Sol<strong id="pv">–</strong></div>
-        <div class="tile">
-          Batteri<strong id="soc">–</strong> <small id="batteryPower">–</small><br /><small
-            >Nettoeffekt · kvartsmedel</small
-          >
+      <section class="plant" aria-labelledby="plant-title">
+        <header class="mast">
+          <div>
+            <h1 id="plant-title">Energiöversikt</h1>
+            <span id="gridMode">Nätläge okänt</span>
+          </div>
+          <div class="weather"><small>Utomhus</small><b id="outdoor">–</b></div>
+        </header>
+        <div class="scene">
+          <div class="readings top">
+            <div class="solar"><small>Solproduktion</small><strong id="pv">–</strong></div>
+            <div><small>Hus exkl. bil</small><strong id="house">–</strong></div>
+          </div>
+          <img src="house.webp" width="800" height="533" alt="" />
+          <div class="readings bottom">
+            <div>
+              <small>Batterinivå</small><strong id="soc">–</strong><span id="batteryPower">–</span>
+            </div>
+            <div>
+              <small>Elnät</small><strong id="grid">–</strong><span id="gridDirection">–</span>
+            </div>
+          </div>
         </div>
-        <div class="tile">
-          Utomhus<strong id="outdoor">–</strong><small id="outdoorState">Väntar på data</small>
+        <div class="chargers">
+          <div><small>AC-laddare</small><b id="ac">–</b></div>
+          <div><small>DC-laddare</small><b id="dc">–</b></div>
         </div>
-      </div>
+        <div class="stamp">
+          <span>Kvartens medelvärden</span><span id="updated">Läser data…</span>
+        </div>
+      </section>
       <section class="recommend" id="monthly-demand">
         <b>Effektavgift – innevarande månad</b>
         <small id="monthlySource" role="status">Väntar på månadsunderlag</small>
@@ -135,9 +79,15 @@
           <small class="peak-list" id="demandPeaks">Inga giltiga timtoppar ännu.</small>
         </details>
       </section>
-      <footer>
-        Inlärningsläge · Ingen styrning · <span id="state" role="status">Väntar på mätdata</span>
-      </footer>
+      <details class="peak-details sources">
+        <summary>Mätunderlag</summary>
+        <p id="state" role="status">Väntar på mätdata</p>
+        <p>
+          Effekterna gäller tillgängliga mätningar i den senaste sparade kvarten. Huset mäts separat
+          från billaddningen. Negativ DC-effekt betyder urladdning från bilen.
+        </p>
+        <p>Utomhustemperatur · <span id="outdoorState">Väntar på data</span></p>
+      </details>
     </main>
     <script>
       function historyAverage(row, key) {
@@ -156,8 +106,22 @@
             values[key],
           );
         const render = () => {
+          set(
+            'gridMode',
+            { 'on-grid': 'Nätansluten', 'off-grid': 'Ödrift' }[values.gridMode] ?? 'Nätläge okänt',
+          );
           get('historyState', (error, history) => {
-            for (const id of ['grid', 'pv', 'soc', 'batteryPower']) set(id, '–');
+            for (const id of [
+              'grid',
+              'gridDirection',
+              'pv',
+              'soc',
+              'batteryPower',
+              'house',
+              'ac',
+              'dc',
+            ])
+              set(id, '–');
             set('updated', 'Ingen aktuell historik');
             const rows = history?.slots;
             if (error || !Array.isArray(rows) || !rows.length) {
@@ -177,8 +141,19 @@
             const kw = (v) =>
               v === null
                 ? '–'
-                : (v / 1000).toLocaleString('sv-SE', { maximumFractionDigits: 1 }) + ' kW';
-            set('grid', kw(avg('gridW')));
+                : (v / 1000).toLocaleString('sv-SE', { maximumFractionDigits: 2 }) + ' kW';
+            const gridW = avg('gridW');
+            set('grid', kw(gridW === null ? null : Math.abs(gridW)));
+            set(
+              'gridDirection',
+              gridW === null ? '–' : gridW < 0 ? 'Export' : gridW > 0 ? 'Import' : 'I balans',
+            );
+            set(
+              'house',
+              (r.houseEstimated ? '≈ ' : '') + kw(Number.isFinite(r.houseW) ? r.houseW : null),
+            );
+            set('ac', kw(avg('evacW')));
+            set('dc', kw(avg('evW')));
             set('pv', kw(avg('pvW')));
             const batteryW = avg('essW');
             set(
@@ -191,11 +166,12 @@
             set('soc', avg('soc') === null ? '–' : avg('soc').toFixed(0) + ' %');
             set(
               'updated',
-              new Date(r.t).toLocaleTimeString('sv-SE', {
-                hour: '2-digit',
-                minute: '2-digit',
-                timeZone: 'Europe/Stockholm',
-              }),
+              'Från ' +
+                new Date(r.t).toLocaleTimeString('sv-SE', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  timeZone: 'Europe/Stockholm',
+                }),
             );
             set('state', 'Historik (inte realtid)');
           });
@@ -455,8 +431,13 @@
           const fail = () => {
             if (current !== request) return;
             request++;
+            document.getElementById('gridMode').textContent = 'Nätläge okänt';
             for (const id of [
               'grid',
+              'gridDirection',
+              'house',
+              'ac',
+              'dc',
               'pv',
               'soc',
               'batteryPower',

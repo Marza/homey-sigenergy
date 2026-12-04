@@ -38,16 +38,24 @@ function values() {
   return {
     sourceConfig: {
       tibber: { revision: 'synthetic' },
+      nibe: { connectionKey: JSON.stringify(['fixture', 502, 1, 0]) },
       sigenergy: { configured: true, enabled: true, since: new Date(now - 3600000).toISOString() },
     },
+    backupStatus: { mode: 'on-grid', observedAt: new Date(now).toISOString() },
+    nibeHost: 'fixture',
+    nibeStatus: { readAt: new Date(now).toISOString(), readings: { outdoorC: 2 } },
     sigenergyStatus: { readAt: new Date(now).toISOString() },
     historyState: {
       schema: 3,
       slots: [
         {
-          t: Math.floor(now / 900000) * 900000,
-          counts: { gridW: 1, pvW: 1, soc: 1, essW: 1 },
-          sum: { gridW: 2000, pvW: 500, soc: 70, essW: 1000 },
+          t: Math.floor(now / 900000) * 900000 - 900000,
+          schema: 2,
+          householdWh: 795,
+          householdCoverageMs: 900000,
+          householdEstimatedMs: 0,
+          counts: { gridW: 1, pvW: 1, soc: 1, essW: 1, evW: 1, evacW: 1 },
+          sum: { gridW: -20, pvW: 840, soc: 72, essW: -2360, evW: 0, evacW: 0 },
         },
       ],
     },
@@ -128,7 +136,13 @@ const server = http.createServer((req, res) => {
   try {
     res.setHeader(
       'Content-Type',
-      name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/html',
+      name.endsWith('.webp')
+        ? 'image/webp'
+        : name.endsWith('.css')
+          ? 'text/css'
+          : name.endsWith('.js')
+            ? 'text/javascript'
+            : 'text/html',
     );
     res.end(fs.readFileSync(path.join(directory, name)));
   } catch {
@@ -172,6 +186,13 @@ const server = http.createServer((req, res) => {
         const source = await page.locator('#monthlySource').textContent();
         if (mode === 'meter') {
           assert.match(source, /Tibber/);
+          assert.equal(await page.locator('#gridMode').textContent(), 'Nätansluten');
+          assert.equal(await page.locator('#gridDirection').textContent(), 'Export');
+          assert.equal(await page.locator('#grid').textContent(), '0,02 kW');
+          assert.equal(await page.locator('#house').textContent(), '3,18 kW');
+          assert.equal(await page.locator('#ac').textContent(), '0 kW');
+          assert.equal(await page.locator('#dc').textContent(), '0 kW');
+          assert.equal(await page.locator('.scene img').evaluate((img) => img.naturalWidth), 800);
           assert.equal(await page.locator('#meterSek').textContent(), '420 kr');
           assert.equal(await page.locator('#demandSek').textContent(), '200 kr');
           assert.equal(await page.locator('#demandKw').textContent(), '2 kW');
@@ -223,7 +244,7 @@ const server = http.createServer((req, res) => {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     }
     const snapshot = await fetch(`http://127.0.0.1:${server.address().port}/snapshot`);
-    await checkWidgetScroll(browser, 'energy-overview', await snapshot.json(), '.tile');
+    await checkWidgetScroll(browser, 'energy-overview', await snapshot.json(), '.scene img');
     assert.deepEqual(errors, []);
     console.log(
       'Energy overview browser checks passed: monthly source priority, distinct-day explanation, local fallback, stale/error/absent data, phone/desktop, large text, light/dark and touch scrolling from rest.',
