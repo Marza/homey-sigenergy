@@ -3,7 +3,9 @@ const { FORMAT: QUARTER_DAYS } = require('../../lib/quarter-archive');
 const { FILE_FORMAT, QuarterFiles } = require('../../lib/quarter-files');
 const { unpack, historySettings } = require('../../lib/packed-history');
 const { currentMonth } = require('../../lib/tariff-config');
-const { diagnostics } = require('../../lib/source-status');
+const { restoreHouseholdRow } = require('../../lib/household-quarters');
+const { householdCoverage } = require('../../lib/data-quality');
+const { diagnostics, backupAdvisory } = require('../../lib/source-status');
 const pick = (value, keys) =>
   value && typeof value === 'object'
     ? Object.fromEntries(
@@ -76,6 +78,18 @@ function publicStatus(status) {
               : 'Avläsningen misslyckades'
       : null,
     fieldErrors: {},
+  };
+}
+function quarterReadings(row) {
+  const fields = ['gridW', 'pvW', 'soc', 'essW', 'evacW', 'evW'];
+  const result = { t: row.t, counts: pick(row.counts, fields), sum: pick(row.sum, fields) };
+  // Compact archives share the house counter with the flow row.
+  const house = row.householdFromFlow ? restoreHouseholdRow({ ...row }) : row;
+  const duration = householdCoverage(house);
+  return {
+    ...result,
+    houseW: duration ? (house.householdWh * 3600000) / duration : null,
+    houseEstimated: !!duration && house.householdEstimatedMs > 0,
   };
 }
 // Widget-scoped, read-only snapshot. No arbitrary setting lookup or credentials.
@@ -152,6 +166,7 @@ function getOverview({ homey }, now) {
       ? pick(consumptionSync, ['status', 'lastAttemptAt', 'lastSuccessAt'])
       : null;
   const values = {
+    gridMode: backupAdvisory(sourceValues, now ?? Date.now(), sources.sigenergy).mode,
     meterDemandEstimate:
       meterState?.configRevision &&
       meterState.configRevision === sourceValues.sourceConfig?.tibber?.revision
@@ -164,15 +179,7 @@ function getOverview({ homey }, now) {
           : null,
     historyState: {
       schema: 3,
-      slots: latest
-        ? [
-            {
-              t: latest.t,
-              counts: pick(latest.counts, ['gridW', 'pvW', 'soc', 'essW']),
-              sum: pick(latest.sum, ['gridW', 'pvW', 'soc', 'essW']),
-            },
-          ]
-        : [],
+      slots: latest ? [quarterReadings(latest)] : [],
       daily: [],
       events: [],
       legacyDaily: [],
