@@ -95,7 +95,7 @@ const server = http.createServer((req, res) => {
       set:(key,value,cb)=>{window.syntheticWrites.push(key);window.syntheticSettings[key]=structuredClone(value);setTimeout(()=>cb(null),20);},
       api:(method,url,body,cb)=>{if(method!=='GET')window.syntheticApiWrites.push(url);if(url==='/forecast/solar/config'){window.solarConfig=structuredClone(body);cb(null,body);}
         else if(url.startsWith('/forecast/solar'))cb(null,{accuracy:window.solarConfig?.enabled?(window.solarAccuracy??{daylight:0,adjusted:0,paired:0}):null,config:window.solarConfig,status:window.solarConfig?.enabled?'ok':'off',issued:window.solarConfig?.enabled?[${solarAt}]:[],issue:window.solarConfig?.enabled?(window.solarTestIssue ?? ${JSON.stringify(solar)}):null});
-        else if(url==='/plan/evdc'){if(method==='POST')window.vehicleGoal=body.cancel?null:body;cb(null,{goal:window.vehicleGoal??null,plan:{reason:'phase'}});}
+        else if(url==='/plan/evdc'){if(method==='POST'){if(body.schedule)window.syntheticSettings.chargingConfig=structuredClone(body.schedule);else window.vehicleGoal=body.cancel?null:body;}cb(null,{schedule:window.syntheticSettings.chargingConfig??null,goal:window.vehicleGoal??null,plan:{reason:'phase',assumedStartSoc:10,estimatedSoc:10}});}
         else if(url==='/forecast/household')cb(null,${JSON.stringify(forecast)});else cb(Error('Synthetic unavailable data'));},
       ready:()=>window.appReady=true
     };document.addEventListener('DOMContentLoaded',()=>{
@@ -357,9 +357,23 @@ const server = http.createServer((req, res) => {
       await page.locator('#evdc-maxKW').fill('12');
       await page.locator('#evdc-save').click();
       assert.match(await page.locator('#evdc-result').innerText(), /Inväntar aktuell ström/);
+      assert.match(await page.locator('#evdc-result').innerText(), /Antagen startnivå: 10 %/);
       assert.equal(await page.evaluate(() => window.vehicleGoal.efficiency), 0.9);
       await page.locator('#evdc-cancel').click();
       assert.match(await page.locator('#evdc-result').innerText(), /Inget aktivt laddmål/);
+      await page.locator('#evdc-week-mon-enabled').check();
+      await page.locator('#evdc-week-mon-time').fill('06:37');
+      await page.locator('#evdc-week-mon-soc').fill('73');
+      await page.locator('#evdc-copy-week').click();
+      await page.locator('#evdc-week-save').click();
+      assert.match(await page.locator('#evdc-week-message').innerText(), /sparat/);
+      const schedule = await page.evaluate(() => window.syntheticSettings.chargingConfig);
+      assert.deepEqual(schedule.dailyTargets.fri, { enabled: true, time: '06:37', soc: 73 });
+      assert.equal(schedule.dailyTargets.sat.enabled, false);
+      await page.locator('#evdc-week-mon-time').fill('08:15');
+      await page.locator('#evdc-plan').evaluate((d) => (d.open = false));
+      await page.locator('#evdc-plan').evaluate((d) => (d.open = true));
+      assert.equal(await page.locator('#evdc-week-mon-time').inputValue(), '08:15');
       await category('costs');
       if (process.env.SETTINGS_SCREENSHOTS) {
         fs.mkdirSync(process.env.SETTINGS_SCREENSHOTS, { recursive: true });

@@ -28,6 +28,7 @@ test('settings change connects with new settings before Homey updates getSetting
         if (id === '../../lib/energy/meters') return require('../lib/energy/meters');
         if (id === '../../lib/energy/phase-reader')
           return { ...require('../lib/energy/phase-reader'), pollPhaseCurrent: async () => {} };
+        if (id === '../../lib/charging/vehicle-soc') return require('../lib/charging/vehicle-soc');
         if (id === '../../lib/charging/modbus-telemetry') return {};
         if (id === '../../lib/backup/island-controller')
           return require('../lib/backup/island-controller');

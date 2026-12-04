@@ -469,3 +469,19 @@ body.sigenergy-settings {
     }
   }
 }
+
+body.sigenergy-settings .evdc-day {
+  @apply grid grid-cols-2 items-end gap-x-3 py-2;
+  border-bottom: 1px solid var(--line);
+}
+body.sigenergy-settings .evdc-day > label:first-child {
+  grid-column: 1 / -1;
+}
+@media (min-width: 32rem) {
+  body.sigenergy-settings .evdc-day {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  body.sigenergy-settings .evdc-day > label:first-child {
+    grid-column: auto;
+  }
+}

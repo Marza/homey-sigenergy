@@ -107,6 +107,7 @@ module.exports = class SigenergyApp extends Homey.App {
       if (
         [
           'evdcChargeGoal',
+          'chargingConfig',
           'householdImportLimits',
           'costContractTimeline',
           'tibberToken',
@@ -326,7 +327,16 @@ module.exports = class SigenergyApp extends Homey.App {
       this.batteryPlan = {
         ...this.batteryPlan,
         plan: [],
-        ...(this.batteryPlan.vehiclePlan ? { vehiclePlan: { reason: 'grid' } } : {}),
+        ...(this.batteryPlan.vehiclePlan
+          ? {
+              vehiclePlan: {
+                end: this.batteryPlan.vehiclePlan.end,
+                target: this.batteryPlan.vehiclePlan.target,
+                source: this.batteryPlan.vehiclePlan.source,
+                reason: 'grid',
+              },
+            }
+          : {}),
         reason: 'grid',
         liveSoc: advisory.batterySoc,
       };
