@@ -25,15 +25,28 @@ function attachHistoryApi(Homey) {
     }
   };
 }
+function plantDrivers(getEnergySnapshot) {
+  return {
+    getDriver: () => ({
+      getDevices: () => [
+        {
+          getData: () => ({ id: 'sigenergy-plant-247' }),
+          getEnergySnapshot,
+        },
+      ],
+    }),
+  };
+}
 // Existing rendering fixtures deliver settings synchronously. Exercise the real
 // snapshot API with them while keeping their assertions deterministic.
-function attachWidgetApi(Homey, Clock = Date) {
+function attachWidgetApi(Homey, Clock = Date, getSample = () => null) {
   Homey.api = () => {
     let value, error;
     try {
       value = getOverview(
         {
           homey: {
+            drivers: plantDrivers(getSample),
             settings: {
               get(key) {
                 let result, failure;
@@ -70,4 +83,4 @@ function attachWidgetApi(Homey, Clock = Date) {
   };
   return Homey;
 }
-module.exports = { attachWidgetApi, attachHistoryApi };
+module.exports = { attachWidgetApi, attachHistoryApi, plantDrivers };

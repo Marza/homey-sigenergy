@@ -41,7 +41,7 @@
           <div><small>DC-laddare</small><b id="dc">–</b></div>
         </div>
         <div class="stamp">
-          <span>Kvartens medelvärden</span><span id="updated">Läser data…</span>
+          <span>Senaste anläggningsavläsning</span><span id="updated">Läser data…</span>
         </div>
       </section>
       <section class="demand" id="monthly-demand" aria-labelledby="demand-title">
@@ -86,18 +86,14 @@
         <summary>Mätunderlag</summary>
         <p id="state" role="status">Väntar på mätdata</p>
         <p>
-          Effekterna gäller tillgängliga mätningar i den senaste sparade kvarten. Huset mäts separat
-          från billaddningen. Negativ DC-effekt betyder urladdning från bilen.
+          Värdena kommer från respektive källas senaste avläsning. Huset mäts separat från
+          billaddningen. Negativ DC-effekt betyder urladdning från bilen. Ett streck betyder att
+          aktuell avläsning saknas.
         </p>
         <p>Utomhustemperatur · <span id="outdoorState">Väntar på data</span></p>
       </details>
     </main>
     <script>
-      function historyAverage(row, key) {
-        const count = row?.counts?.[key],
-          sum = row?.sum?.[key];
-        return Number.isInteger(count) && count > 0 && Number.isFinite(sum) ? sum / count : null;
-      }
       function renderSnapshot(snapshot) {
         const set = (id, value) => {
           document.getElementById(id).textContent = value;
@@ -113,71 +109,53 @@
             'gridMode',
             { 'on-grid': 'Nätansluten', 'off-grid': 'Ödrift' }[values.gridMode] ?? 'Nätläge okänt',
           );
-          get('historyState', (error, history) => {
-            for (const id of [
-              'grid',
-              'gridDirection',
-              'pv',
-              'soc',
-              'batteryPower',
-              'house',
-              'ac',
-              'dc',
-            ])
-              set(id, '–');
-            set('updated', 'Ingen aktuell historik');
-            const rows = history?.slots;
-            if (error || !Array.isArray(rows) || !rows.length) {
-              set('state', 'Ingen historik');
-              return;
-            }
-            const r = rows.at(-1);
-            if (!SourceStatus.isFresh(r.t, SourceStatus.MAX_AGE_MS.history)) {
-              set('state', 'Inaktuella historikvärden');
-              return;
-            }
-            if (!sources.sigenergy.usable) {
-              set('state', SourceStatus.describe(sources.sigenergy));
-              return;
-            }
-            const avg = (k) => historyAverage(r, k);
-            const kw = (v) =>
-              v === null
-                ? '–'
-                : (v / 1000).toLocaleString('sv-SE', { maximumFractionDigits: 2 }) + ' kW';
-            const gridW = avg('gridW');
-            set('grid', kw(gridW === null ? null : Math.abs(gridW)));
-            set(
-              'gridDirection',
-              gridW === null ? '–' : gridW < 0 ? 'Export' : gridW > 0 ? 'Import' : 'I balans',
-            );
-            set(
-              'house',
-              (r.houseEstimated ? '≈ ' : '') + kw(Number.isFinite(r.houseW) ? r.houseW : null),
-            );
-            set('ac', kw(avg('evacW')));
-            set('dc', kw(avg('evW')));
-            set('pv', kw(avg('pvW')));
-            const batteryW = avg('essW');
-            set(
-              'batteryPower',
-              batteryW === null
-                ? '–'
-                : (batteryW > 0 ? 'Laddar ' : batteryW < 0 ? 'Urladdar ' : 'Vila ') +
-                    kw(Math.abs(batteryW)),
-            );
-            set('soc', avg('soc') === null ? '–' : avg('soc').toFixed(0) + ' %');
-            set(
-              'updated',
-              'Från ' +
-                new Date(r.t).toLocaleTimeString('sv-SE', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  timeZone: 'Europe/Stockholm',
-                }),
-            );
-            set('state', 'Historik (inte realtid)');
-          });
+          const plant = values.plant;
+          const kw = (watts) =>
+            Number.isFinite(watts)
+              ? (watts / 1000).toLocaleString('sv-SE', { maximumFractionDigits: 2 }) + ' kW'
+              : '–';
+          const gridW = plant?.gridW;
+          set('grid', Number.isFinite(gridW) ? kw(Math.abs(gridW)) : '–');
+          set(
+            'gridDirection',
+            !Number.isFinite(gridW)
+              ? '–'
+              : gridW < 0
+                ? 'Export'
+                : gridW > 0
+                  ? 'Import'
+                  : 'I balans',
+          );
+          set('house', kw(values.houseW));
+          set('ac', kw(values.acW));
+          set('dc', kw(values.dcW));
+          set('pv', kw(plant?.pvW));
+          const batteryW = plant?.essW;
+          set(
+            'batteryPower',
+            Number.isFinite(batteryW)
+              ? (batteryW > 0 ? 'Laddar ' : batteryW < 0 ? 'Urladdar ' : 'Vila ') +
+                  kw(Math.abs(batteryW))
+              : '–',
+          );
+          set(
+            'soc',
+            Number.isFinite(plant?.soc)
+              ? plant.soc.toLocaleString('sv-SE', { maximumFractionDigits: 1 }) + ' %'
+              : '–',
+          );
+          set(
+            'updated',
+            plant
+              ? new Date(plant.readAt).toLocaleTimeString('sv-SE', { timeZone: 'Europe/Stockholm' })
+              : '–',
+          );
+          set(
+            'state',
+            plant
+              ? 'Anläggning · ' + SourceStatus.describe(sources.sigenergy)
+              : 'Ingen aktuell anläggningsavläsning',
+          );
           const coverageText = (coverage) =>
             coverage
               ? ` · ${coverage.completeHours}/${coverage.expectedHours} mättimmar · ${coverage.missingHours} saknade · ${coverage.pendingHours} återstående`
@@ -478,7 +456,7 @@
               clearTimeout(timeout);
               if (current !== request) return;
               if (
-                snapshot?.schema !== 1 ||
+                snapshot?.schema !== 2 ||
                 !snapshot.sources?.sigenergy ||
                 !snapshot.sources?.nibe ||
                 !snapshot.values ||

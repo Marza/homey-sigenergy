@@ -1,11 +1,7 @@
 'use strict';
-const { FORMAT: QUARTER_DAYS } = require('../../lib/quarter-archive');
-const { FILE_FORMAT, QuarterFiles } = require('../../lib/quarter-files');
-const { unpack, historySettings } = require('../../lib/packed-history');
 const { currentMonth } = require('../../lib/tariff-config');
-const { restoreHouseholdRow } = require('../../lib/household-quarters');
-const { householdCoverage } = require('../../lib/data-quality');
-const { diagnostics, backupAdvisory } = require('../../lib/source-status');
+const { diagnostics, backupAdvisory, isFresh } = require('../../lib/source-status');
+const { project, sourceDevice } = require('../../lib/energy/reporting');
 const pick = (value, keys) =>
   value && typeof value === 'object'
     ? Object.fromEntries(
@@ -80,82 +76,60 @@ function publicStatus(status) {
     fieldErrors: {},
   };
 }
-function quarterReadings(row) {
-  const fields = ['gridW', 'pvW', 'soc', 'essW', 'evacW', 'evW'];
-  const result = { t: row.t, counts: pick(row.counts, fields), sum: pick(row.sum, fields) };
-  // Compact archives share the house counter with the flow row.
-  const house = row.householdFromFlow ? restoreHouseholdRow({ ...row }) : row;
-  const duration = householdCoverage(house);
-  return {
-    ...result,
-    houseW: duration ? (house.householdWh * 3600000) / duration : null,
-    houseEstimated: !!duration && house.householdEstimatedMs > 0,
-  };
+function plantReadings(homey, status, now) {
+  if (!status.usable) return null;
+  try {
+    const sample = sourceDevice(homey, 'sigenergy-plant-247')?.getEnergySnapshot();
+    if (!sample || !isFresh(sample.readAt, sample.maxAgeMs, now)) return null;
+    return {
+      readAt: sample.readAt,
+      gridW: project('grid', sample, now)?.power ?? null,
+      pvW: project('solar', sample, now)?.power ?? null,
+      essW: project('battery', sample, now)?.power ?? null,
+      soc: Number.isFinite(sample.soc) && sample.soc >= 0 && sample.soc <= 100 ? sample.soc : null,
+    };
+  } catch {
+    // The parent device may not be ready during pairing or app startup.
+    return null;
+  }
+}
+function latestPower(status, reading) {
+  return status.usable && !status.fieldErrors.powerW && Number.isFinite(reading?.powerW)
+    ? reading.powerW
+    : null;
 }
 // Widget-scoped, read-only snapshot. No arbitrary setting lookup or credentials.
-function getOverview({ homey }, now) {
+function getOverview({ homey }, now = Date.now()) {
   const errors = [];
   const read = (key) => {
     try {
-      const value = homey.settings.get(key);
-      if (key !== 'historyState') return value;
-      if (
-        value?.encoding === QUARTER_DAYS ||
-        value?.encoding === FILE_FORMAT ||
-        value?.encoding === 'quarter-days-v1'
-      ) {
-        const archive =
-          homey.app?.history?.settings?.archive ??
-          historySettings(
-            homey.settings,
-            value.encoding === FILE_FORMAT
-              ? new QuarterFiles(homey.settings, '/userdata')
-              : undefined,
-          ).archive;
-        const root = archive.head();
-        const latest = Math.max(root.open?.t ?? -Infinity, root.days.at(-1)?.last ?? -Infinity);
-        return { schema: 3, slots: archive.rows(root, root.days, latest) };
-      }
-      return unpack(value);
+      return homey.settings.get(key);
     } catch {
       errors.push(key);
       return null;
     }
   };
-  const sourceKeys = [
-    'sourceConfig',
-    'backupStatus',
-    'sigenergyStatus',
-    'sigenergyError',
-    'nibeHost',
-    'nibePort',
-    'nibeUnitId',
-    'nibeAddressOffset',
-    'nibeStatus',
-    'nibeError',
-  ];
+  const sourceKeysByStatus = {
+    sigenergy: ['sigenergyStatus', 'sigenergyError'],
+    nibe: ['nibeHost', 'nibePort', 'nibeUnitId', 'nibeAddressOffset', 'nibeStatus', 'nibeError'],
+    household: ['householdCounterStatus', 'householdCounterError'],
+    evdc: ['lastEvdc', 'evdcError'],
+    evac: ['lastEvac', 'evacError'],
+  };
+  const sourceKeys = ['sourceConfig', 'backupStatus', ...Object.values(sourceKeysByStatus).flat()];
   const sourceValues = Object.fromEntries(sourceKeys.map((key) => [key, read(key)]));
-  const sources = diagnostics(sourceValues, now ?? Date.now());
-  if (errors.length)
-    for (const key of ['sigenergy', 'nibe'])
-      sources[key] = {
-        ...sources[key],
-        status: 'error',
+  const sources = diagnostics(sourceValues, now);
+  // A failed status/error read invalidates the corresponding source.
+  for (const [source, keys] of Object.entries(sourceKeysByStatus)) {
+    if (errors.includes('sourceConfig') || keys.some((key) => errors.includes(key))) {
+      sources[source] = {
+        ...sources[source],
         usable: false,
+        status: 'error',
         error: 'Status kunde inte läsas',
       };
-  const state = read('historyState');
-  let slots = [];
-  if (state === null || state === undefined) slots = read('historySlots') || [];
-  else if (state.schema === 3 && Array.isArray(state.slots)) slots = state.slots;
-  else errors.push('historyState');
-  if (!Array.isArray(slots)) {
-    slots = [];
-    errors.push('historyState');
+    }
   }
-  const latest = slots
-    .filter((row) => Number.isFinite(row?.t))
-    .reduce((last, row) => (!last || row.t > last.t ? row : last), null);
   const tariff = read('demandTariff');
   const meterState = read('tibberConsumptionArchive') || read('tibberConsumptionHistory');
   const meterEstimate = read('meterDemandEstimate');
@@ -166,24 +140,21 @@ function getOverview({ homey }, now) {
       ? pick(consumptionSync, ['status', 'lastAttemptAt', 'lastSuccessAt'])
       : null;
   const values = {
-    gridMode: backupAdvisory(sourceValues, now ?? Date.now(), sources.sigenergy).mode,
+    gridMode: backupAdvisory(sourceValues, now, sources.sigenergy).mode,
     meterDemandEstimate:
       meterState?.configRevision &&
       meterState.configRevision === sourceValues.sourceConfig?.tibber?.revision
         ? {
-            ...estimate(meterEstimate, now ?? Date.now()),
+            ...estimate(meterEstimate, now),
             sync,
           }
         : sync
           ? { status: 'no-meter-history', sync }
           : null,
-    historyState: {
-      schema: 3,
-      slots: latest ? [quarterReadings(latest)] : [],
-      daily: [],
-      events: [],
-      legacyDaily: [],
-    },
+    plant: plantReadings(homey, sources.sigenergy, now),
+    houseW: latestPower(sources.household, sourceValues.householdCounterStatus),
+    dcW: latestPower(sources.evdc, sourceValues.lastEvdc),
+    acW: latestPower(sources.evac, sourceValues.lastEvac),
     nibeStatus: sourceValues.nibeStatus
       ? {
           readAt: sourceValues.nibeStatus.readAt,
@@ -200,11 +171,10 @@ function getOverview({ homey }, now) {
       'rateSekPerKw',
       'calendar',
     ]),
-    demandEstimate: estimate(read('demandEstimate'), now ?? Date.now()),
+    demandEstimate: estimate(read('demandEstimate'), now),
   };
-  if (errors.includes('historySlots')) errors.push('historyState');
   return {
-    schema: 1,
+    schema: 2,
     sources: { sigenergy: publicStatus(sources.sigenergy), nibe: publicStatus(sources.nibe) },
     values,
     errors,
