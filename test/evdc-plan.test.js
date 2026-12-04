@@ -111,8 +111,9 @@ test('one connected vehicle and anchored lifetime progress survive replans and m
   configureGoal(settings, { ...body, mode: 'soc', target: 70, capacity: 50 }, now);
   assert.equal(remainingGoal(settings.get(KEY), readCar(settings, now), now).remaining, 15);
   delete c.soc;
-  assert.equal(remainingGoal(settings.get(KEY), readCar(settings, now), now).reason, 'telemetry');
-  assert.throws(() => configureGoal(settings, { ...body, mode: 'soc', capacity: 50 }, now));
+  assert.equal(remainingGoal(settings.get(KEY), readCar(settings, now), now).remaining, 30);
+  configureGoal(settings, { ...body, mode: 'soc', target: 60, capacity: 75 }, now);
+  assert.equal(remainingGoal(settings.get(KEY), readCar(settings, now), now).remaining, 37.5);
   c.state = 0;
   assert.equal(readCar(settings, now).reason, 'vehicle');
   assert.throws(() => configureGoal(settings, body, now));

@@ -3,6 +3,7 @@ const Homey = require('homey');
 const { SigenergyReader } = require('../../lib/modbus');
 const { readFailureReason } = require('../../lib/data-diagnostics');
 const { readEvdc, readEvac, validateUnitId } = require('../../lib/charging/modbus-telemetry');
+const { connectionEnergy } = require('../../lib/charging/vehicle-soc');
 const { PROFILE, sourceKey, solarSourceKey, advance } = require('../../lib/energy/meters');
 const { IslandController } = require('../../lib/backup/island-controller');
 const {
@@ -477,9 +478,11 @@ module.exports = class SigenergyDevice extends Homey.Device {
         includeSoc,
       );
       if (!current()) return;
+      const connectedNetKWh = dc ? connectionEnergy(charger, values, powerReadAt) : null;
       if (includeSoc) {
         const at = socReadAt ?? powerReadAt;
         charger.socMinute = minuteOf(at);
+        charger.socReadAt = at;
         charger.soc = values.soc;
         charger.socError = errors.soc;
         this.homey.app.history?.observeMinute?.('evSoc', values.soc, at);
@@ -509,6 +512,7 @@ module.exports = class SigenergyDevice extends Homey.Device {
         dc && Number.isFinite(charger.soc) ? { ...values, soc: charger.soc } : values;
       this.homey.settings.set(key === 'evdc' ? 'lastEvdc' : 'lastEvac', {
         ...liveValues,
+        ...(dc ? { connectedNetKWh, socReadAt: charger.socReadAt ?? null } : {}),
         errors: dc && charger.socError ? { ...errors, soc: charger.socError } : errors,
         readAt: new Date(powerReadAt).toISOString(),
       });

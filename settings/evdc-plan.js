@@ -125,6 +125,13 @@
         report.goal.departure.replace('T', ' '),
     );
     const p = report.plan;
+    if (Number.isFinite(p?.assumedStartSoc)) {
+      let note =
+        'Bilens laddnivå är okänd. Antagen startnivå: ' + num.format(p.assumedStartSoc) + ' %.';
+      if (p.estimatedSoc !== p.assumedStartSoc)
+        note += ' Beräknad nivå efter uppmätt energi: ' + num.format(p.estimatedSoc) + ' %.';
+      line('p', note);
+    }
     if (!p || p.reason) {
       line('p', reasons[p?.reason] ?? 'Inväntar nästa beräkning på Homey.');
       return;

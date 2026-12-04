@@ -60,7 +60,7 @@ test('one-offs override the recurring schedule, with automatic resumption and no
   assert.equal(next.target, 45);
   assert.deepEqual(remainingGoal(next, { reason: 'vehicle' }, now), { reason: 'vehicle' });
   assert.equal(remainingGoal(next, { telemetry: { soc: 35, powerW: 0 } }, now).remaining, 7);
-  assert.equal(remainingGoal(next, { telemetry: { powerW: 0 } }, now).reason, 'telemetry');
+  assert.equal(remainingGoal(next, { telemetry: { powerW: 0 } }, now).assumedStartSoc, 10);
   const override = { end: now + 3600000, mode: 'energy', target: 2 };
   settings.set('evdcChargeGoal', override);
   assert.equal(resolveGoal(settings, now), override);
