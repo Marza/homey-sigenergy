@@ -22,7 +22,11 @@ For a **25 A fuse subscription**, within the published 16–63 A category:
 | Rate reference | **125.10 SEK/kW per high-load month, including VAT**, published for 2026; verify the applicable invoice/contract before entering `rateSekPerKw: 125.1` |
 | Other bill components | Fixed fee, energy transfer and taxes are outside this demand estimate |
 
-The app multiplies the selected mean by the entered rate. It does **not** add or remove VAT. An excluding-VAT rate gives an excluding-VAT estimate. The rate is user-maintained; this document does not establish prices for 2027 or a different customer category. Apartment customers are outside this reference.
+The stored demand estimate multiplies the selected mean by the entered rate. It does **not** add or remove VAT. An excluding-VAT rate gives an excluding-VAT estimate. The rate is user-maintained; this document does not establish prices for 2027 or a different customer category. Apartment customers are outside this reference.
+
+Energy Overview uses an invoice-based display estimate for November and December 2026 when the saved tariff matches all the settings above, including the 125.10 SEK/kW rate. The November invoice shows 100.10 SEK/kW excluding VAT. The widget rounds the selected mean to the nearest 0.001 kW, multiplies by this invoice rate, rounds the net line to öre, then adds 25% VAT and rounds to öre again. The headline shows the mean to two decimals and the estimated fee including VAT. Expand the details to see the three-decimal price basis, net line and observed hours for each source. Before five peaks are available the widget applies the same model to the observed mean and shows how many peaks it used.
+
+Nearest-watt rounding reproduces the observed November line. Truncation also fits that month, so the rounding rule remains provisional. December assumes the same invoice rate. Other tariff configurations and periods use the saved rate directly.
 
 The holiday calendar includes the statutory Swedish holidays and the two explicitly named Telge eves. It does not assume that all holiday eves are holidays. Generic configurations remain available without holiday exclusions.
 

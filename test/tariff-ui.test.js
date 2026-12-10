@@ -528,3 +528,37 @@ test('partial fee uses the observed mean and matching saved rate while backend c
     if (rate !== 0) assert.match(v.element('meterState').textContent, /kunde inte beräknas/);
   }
 });
+
+test('Telge widget rounds the price basis before the net line and VAT for both sources', () => {
+  const tariff = { ...base(), calendar: 'se-telge', peakCount: 5, rateSekPerKw: 125.1 };
+  const full = (kw) => ({
+    ...estimate(tariff),
+    averageKw: kw,
+    estimatedSek: kw * tariff.rateSekPerKw,
+  });
+  const v = view('widgets/energy-overview/public/index.html', {
+    demandTariff: tariff,
+    sourceConfig: { tibber: { revision: 'r' } },
+    tibberConsumptionArchive: { configRevision: 'r' },
+    meterDemandEstimate: full(2.3452),
+    demandEstimate: full(1.2498),
+  });
+  v.run('onHomeyReady(Homey)');
+  assert.equal(v.element('meterKw').textContent, '2,35 kW');
+  assert.match(v.element('meterState').textContent, /2,345 kW × 100,10 kr\/kW ≈ 234,73 kr/);
+  assert.equal(v.element('meterSek').textContent, '293,41 kr');
+  assert.equal(v.element('demandSek').textContent, '156,41 kr');
+  v.values.meterDemandEstimate = null;
+  v.refresh();
+  assert.match(v.element('monthlySource').textContent, /Sigenergy/);
+  assert.equal(v.element('meterSek').textContent, '156,41 kr');
+  assert.match(v.element('meterState').textContent, /1,250 kW/);
+  v.values.demandEstimate = full(0);
+  v.refresh();
+  assert.equal(v.element('meterSek').textContent, '0,00 kr');
+  v.values.demandTariff = { ...tariff, rateSekPerKw: 150 };
+  v.refresh();
+  assert.equal(v.element('meterSek').textContent, '–');
+  assert.doesNotMatch(v.element('meterState').textContent, /Telgemodell/);
+  assert.doesNotMatch(v.element('meterFeeLabel').textContent, /inkl. moms/);
+});
