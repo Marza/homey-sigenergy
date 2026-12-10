@@ -103,6 +103,31 @@ test('snapshot excludes credentials, addresses, unknown fields and historical re
   assert.ok(!JSON.stringify(r).includes(secret));
   assert.ok(!JSON.stringify(r).includes('tibberToken'));
 });
+test('invoice pricing applies only within the reference period and tariff', () => {
+  const { tariffKey } = require('../lib/tariff-config');
+  const tariff = {
+    start: '07:00',
+    end: '20:00',
+    weekdays: [1, 2, 3, 4, 5],
+    months: [1, 2, 3, 11, 12],
+    calendar: 'se-telge',
+    distinctDays: true,
+    peakCount: 5,
+    rateSekPerKw: 125.1,
+  };
+  const invoice = (month, config = tariff) =>
+    snapshot({
+      demandEstimate: {
+        month,
+        tariffKey: tariffKey(config),
+        status: 'provisional',
+        averageKw: 1.25,
+      },
+    }).values.demandEstimate.invoice;
+  assert.equal(invoice('2026-12').grossSek, 156.41);
+  assert.equal(invoice('2027-01'), null);
+  assert.equal(invoice('2026-12', { ...tariff, rateSekPerKw: 130 }), null);
+});
 test('source and settings failures remain explicit', () => {
   const failed = snapshot({}, ['nibeHost', 'demandTariff']);
   assert.equal(failed.sources.sigenergy.usable, false);

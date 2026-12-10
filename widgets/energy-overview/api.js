@@ -1,5 +1,5 @@
 'use strict';
-const { currentMonth } = require('../../lib/tariff-config');
+const { currentMonth, tariffKey } = require('../../lib/tariff-config');
 const { diagnostics, backupAdvisory, isFresh } = require('../../lib/source-status');
 const { project, sourceDevice } = require('../../lib/energy/reporting');
 const pick = (value, keys) =>
@@ -17,6 +17,38 @@ function coverage(value) {
     'pendingHours',
     'status',
   ]);
+}
+// The November invoice provides the ex-VAT unit price for this 2026 tariff.
+const telge2026Key = tariffKey({
+  start: '07:00',
+  end: '20:00',
+  weekdays: [1, 2, 3, 4, 5],
+  months: [11, 12, 1, 2, 3],
+  distinctDays: true,
+  peakCount: 5,
+  calendar: 'se-telge',
+  rateSekPerKw: 125.1,
+});
+function invoiceEstimate(result, meanKw) {
+  if (
+    result.tariffKey !== telge2026Key ||
+    !['2026-11', '2026-12'].includes(result.month) ||
+    !Number.isFinite(meanKw) ||
+    meanKw < 0
+  )
+    return null;
+  // Working assumption: round the mean to watts, then the line to öre before VAT.
+  const watts = Math.round(meanKw * 1000);
+  const rateOrePerKw = 10010;
+  const line = watts * rateOrePerKw;
+  if (!Number.isSafeInteger(line)) return null;
+  const netOre = Math.round(line / 1000);
+  return {
+    basisKw: watts / 1000,
+    rateExVat: rateOrePerKw / 100,
+    netSek: netOre / 100,
+    grossSek: Math.round(netOre * 1.25) / 100,
+  };
 }
 function estimate(value, now = Date.now()) {
   const result = pick(value, [
@@ -55,6 +87,10 @@ function estimate(value, now = Date.now()) {
       selectedPeakCount,
       selectedPeakHours,
       observedAverageKw,
+      invoice: invoiceEstimate(
+        result,
+        result.status === 'insufficient-data' ? observedAverageKw : result.averageKw,
+      ),
       coverage: coverage(value.coverage),
     }
   );

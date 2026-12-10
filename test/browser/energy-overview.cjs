@@ -20,14 +20,17 @@ function values() {
       peakCount: 5,
       distinctDays: true,
       rateSekPerKw: mode === 'zero-rate' ? 0 : 100,
+      ...(mode === 'telge'
+        ? { calendar: 'se-telge', months: [11, 12, 1, 2, 3], rateSekPerKw: 125.1 }
+        : {}),
       ...(mode === 'off-season' ? { months: [6] } : {}),
     };
   const result = {
     month: currentMonth(new Date(now)),
     tariffKey: tariffKey(tariff),
     status: 'provisional',
-    averageKw: 4.2,
-    estimatedSek: 420,
+    averageKw: mode === 'telge' ? 4.2348 : 4.2,
+    estimatedSek: (mode === 'telge' ? 4.2348 : 4.2) * tariff.rateSekPerKw,
     coverage: {
       expectedHours: 200,
       elapsedHours: 100,
@@ -184,6 +187,7 @@ const server = http.createServer((req, res) => {
       await page.emulateMedia({ colorScheme: scheme });
       for (const scenario of [
         'meter',
+        'telge',
         'local',
         'partial-local',
         'stale',
@@ -233,6 +237,17 @@ const server = http.createServer((req, res) => {
           assert.equal(await page.locator('#demandSek').isVisible(), false);
           await page.getByText('Visa underlag', { exact: true }).click();
           assert.equal(await page.locator('#demandSek').isVisible(), true);
+        } else if (mode === 'telge') {
+          assert.equal(await page.locator('#meterKw').textContent(), '4,23 kW');
+          assert.equal(await page.locator('#meterSek').textContent(), '529,90 kr');
+          assert.match(await page.locator('#meterFeeLabel').textContent(), /inkl. moms/);
+          await page.getByText('Visa underlag', { exact: true }).click();
+          assert.match(
+            await page.locator('#meterState').textContent(),
+            /4,235 kW × 100,10 kr\/kW ≈ 423,92 kr exkl. moms/,
+          );
+          assert.equal(await page.locator('#demandSek').textContent(), '250,25 kr');
+          assert.match(await page.locator('#demandState').textContent(), /3 av 5 olika mätdagar/);
         } else if (mode === 'local') {
           assert.match(source, /Sigenergy/);
           assert.equal(await page.locator('#meterSek').textContent(), '300 kr');

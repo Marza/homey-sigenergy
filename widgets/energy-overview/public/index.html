@@ -242,6 +242,41 @@
               ' · Underlaget är ofullständigt. Nya toppar kan ändra beloppet.';
             const partialLabel = (r) =>
               'Medel hittills (' + r.selectedPeakCount + ' av ' + tariff.peakCount + ')';
+            const decimal = (n, digits) =>
+              n.toLocaleString('sv-SE', {
+                minimumFractionDigits: digits,
+                maximumFractionDigits: digits,
+              });
+            const showEstimate = (prefix, r, partial, label) => {
+              const mean = partial ? r?.observedAverageKw : r?.averageKw;
+              const invoice = r?.invoice;
+              const amount =
+                invoice?.grossSek ?? (partial ? partialFee(r) : (r?.estimatedSek ?? null));
+              set(prefix + 'FeeLabel', label + (invoice ? ' inkl. moms' : ''));
+              set(
+                prefix + 'Kw',
+                r
+                  ? (invoice
+                      ? decimal(mean, 2)
+                      : mean.toLocaleString('sv-SE', { maximumFractionDigits: 2 })) + ' kW'
+                  : '–',
+              );
+              set(prefix + 'Sek', invoice ? decimal(amount, 2) + ' kr' : money(amount));
+              return amount;
+            };
+            const invoiceText = (r) => {
+              const invoice = r?.invoice;
+              if (!invoice) return '';
+              return (
+                ' · Telgemodell: ' +
+                decimal(invoice.basisKw, 3) +
+                ' kW × ' +
+                decimal(invoice.rateExVat, 2) +
+                ' kr/kW ≈ ' +
+                decimal(invoice.netSek, 2) +
+                ' kr exkl. moms. Medlet avrundas till närmaste watt i uppskattningen. Moms 25 %.'
+              );
+            };
             const showPeaks = (id, r) => {
               const peaks = r?.selectedPeakHours;
               if (!Array.isArray(peaks) || !peaks.length) {
@@ -264,7 +299,9 @@
                       (p) =>
                         format.format(p.t) +
                         ' · ' +
-                        p.kw.toLocaleString('sv-SE', { maximumFractionDigits: 2 }) +
+                        (r.invoice
+                          ? decimal(p.kw, 2)
+                          : p.kw.toLocaleString('sv-SE', { maximumFractionDigits: 2 })) +
                         ' kW',
                     )
                     .join('\n'),
@@ -306,10 +343,10 @@
                       : null;
               const fromMeter = meterValid || (!localValid && meterPartial);
               comparison.hidden = !fromMeter;
-              const mean = full ? chosen?.averageKw : chosen?.observedAverageKw;
-              const amount = full ? chosen.estimatedSek : chosen ? partialFee(chosen) : null;
-              set(
-                'meterFeeLabel',
+              const amount = showEstimate(
+                'meter',
+                chosen,
+                !!chosen && !full,
                 chosen && !full ? 'Preliminär avgift hittills' : 'Preliminär avgift',
               );
               set(
@@ -326,18 +363,13 @@
                   : 'Väntar på månadsunderlag',
               );
               set(
-                'meterKw',
-                chosen ? mean.toLocaleString('sv-SE', { maximumFractionDigits: 2 }) + ' kW' : '–',
-              );
-              set('meterSek', money(amount));
-              set(
                 'meterState',
-                meterValid
+                (meterValid
                   ? 'Tibber timhistorik · Preliminär avgift' +
-                      peakRule +
-                      coverageText(r.coverage) +
-                      fetchedText +
-                      syncText
+                    peakRule +
+                    coverageText(r.coverage) +
+                    fetchedText +
+                    syncText
                   : chosen && !full
                     ? partialState(chosen, amount) +
                       coverageText(chosen.coverage) +
@@ -349,36 +381,30 @@
                         ' · Tibbers mätarreferens är inte tillgänglig för aktuell tariff/månad' +
                         syncText
                       : 'Ingen tillräcklig mätarhistorik eller lokal beräkning för aktuell tariff/månad' +
-                        syncText,
+                        syncText) + invoiceText(chosen),
               );
             });
             get('demandEstimate', (error, r) => {
               const matches = !error && TariffConfig.matchesResult(r, tariff);
               const valid = validEstimate(r, error);
               const partial = partialEstimate(r, error);
-              const amount = valid ? r.estimatedSek : partial ? partialFee(r) : null;
-              set(
-                'demandFeeLabel',
+              const displayed = valid || partial ? r : null;
+              const amount = showEstimate(
+                'demand',
+                displayed,
+                partial,
                 partial ? 'Preliminär avgift hittills' : 'Lokalt uppskattad avgift',
               );
               set('demandPeakLabel', partial ? partialLabel(r) : TariffConfig.peakLabel(tariff));
               showPeaks('demandPeaks', valid || partial ? r : null);
               set(
-                'demandKw',
-                valid || partial
-                  ? (valid ? r.averageKw : r.observedAverageKw).toLocaleString('sv-SE', {
-                      maximumFractionDigits: 2,
-                    }) + ' kW'
-                  : '–',
-              );
-              set('demandSek', money(amount));
-              set(
                 'demandState',
-                valid
+                (valid
                   ? 'Preliminär · ' +
-                      tariff.peakCount +
-                      ' kompletta timtoppar · Ej verifierad tariff' +
-                      coverageText(r.coverage)
+                    tariff.peakCount +
+                    ' kompletta timtoppar' +
+                    (displayed.invoice ? '' : ' · Ej verifierad tariff') +
+                    coverageText(r.coverage)
                   : error
                     ? 'Beräkningen kunde inte läsas'
                     : !matches
@@ -397,7 +423,7 @@
                                 tariff.peakCount +
                                 ' olika mätdagar med kompletta timtoppar'
                             : 'Otillräcklig data för ' + tariff.peakCount + ' timtoppar') +
-                          coverageText(r?.coverage),
+                          coverageText(r?.coverage)) + invoiceText(displayed),
               );
             });
           });
