@@ -16,7 +16,7 @@ const base = () => ({
   rateSekPerKw: 100,
   distinctDays: true,
 });
-function view(file, initial = {}) {
+function view(file, initial = {}, now = '2026-11-12T12:00:00Z') {
   const elements = new Map(),
     values = { ...initial },
     writes = [],
@@ -25,10 +25,10 @@ function view(file, initial = {}) {
   let failWrite = false;
   class Clock extends Date {
     constructor(...args) {
-      super(...(args.length ? args : ['2026-11-12T12:00:00Z']));
+      super(...(args.length ? args : [now]));
     }
     static now() {
-      return Date.parse('2026-11-12T12:00:00Z');
+      return Date.parse(now);
     }
   }
   const element = (id) => {
@@ -561,4 +561,115 @@ test('Telge widget rounds the price basis before the net line and VAT for both s
   assert.equal(v.element('meterSek').textContent, '–');
   assert.doesNotMatch(v.element('meterState').textContent, /Telgemodell/);
   assert.doesNotMatch(v.element('meterFeeLabel').textContent, /inkl. moms/);
+});
+
+test('Stockholm New Year hides December results and flags the old Telge rate until updated', () => {
+  const old = { ...base(), calendar: 'se-telge', peakCount: 5, rateSekPerKw: 125.1 };
+  const file = 'widgets/energy-overview/public/index.html';
+  const december = {
+    demandTariff: old,
+    demandEstimate: { ...estimate(old, '2026-12'), estimatedSek: 500.4 },
+  };
+  const before = view(file, december, '2026-12-31T22:59:59Z');
+  before.run('onHomeyReady(Homey)');
+  assert.equal(before.element('meterSek').textContent, '500,50 kr');
+  const after = view(file, december, '2026-12-31T23:00:00Z');
+  after.run('onHomeyReady(Homey)');
+  assert.equal(after.element('meterSek').textContent, '–');
+  assert.doesNotMatch(after.element('meterState').textContent, /Telgemodell/);
+
+  const v = view(
+    file,
+    {
+      demandTariff: old,
+      demandEstimate: { ...estimate(old, '2027-01'), estimatedSek: 500.4 },
+    },
+    '2027-01-14T12:00Z',
+  );
+  v.run('onHomeyReady(Homey)');
+  assert.equal(v.element('meterSek').textContent, '500 kr');
+  assert.match(v.element('meterFeeLabel').textContent, /2026/);
+  assert.match(v.element('meterState').textContent, /128,50 kr\/kW/);
+  assert.doesNotMatch(v.element('meterState').textContent, /Telgemodell/);
+  const next = { ...old, rateSekPerKw: 128.5 };
+  v.values.demandTariff = next;
+  v.refresh();
+  assert.equal(v.element('meterSek').textContent, '–');
+  const result = estimate(next, '2027-01');
+  v.values.sourceConfig = { tibber: { revision: 'r' } };
+  v.values.tibberConsumptionArchive = { configRevision: 'r' };
+  v.values.meterDemandEstimate = { ...result, averageKw: 4.2348, estimatedSek: 544.1718 };
+  v.values.demandEstimate = {
+    ...result,
+    status: 'insufficient-data',
+    averageKw: null,
+    estimatedSek: null,
+    selectedPeaks: [
+      { t: Date.parse('2027-01-04T09:00Z'), kw: 1.5 },
+      { t: Date.parse('2027-01-05T09:00Z'), kw: 1 },
+    ],
+  };
+  v.refresh();
+  assert.equal(v.element('meterSek').textContent, '544,20 kr');
+  assert.match(v.element('meterFeeLabel').textContent, /inkl. moms/);
+  assert.match(v.element('meterState').textContent, /4,235 kW × 102,80 kr\/kW ≈ 435,36 kr/);
+  assert.match(v.element('meterState').textContent, /avrundning är inte verifierad/i);
+  assert.equal(v.element('demandSek').textContent, '160,63 kr');
+  assert.match(v.element('demandState').textContent, /2 av 5 olika mätdagar/);
+  assert.equal(v.values.meterDemandEstimate.estimatedSek, 544.1718);
+  assert.deepEqual(v.writes, []);
+});
+
+test('Homey schedules future prices without changing earlier bills and labels derived net prices', () => {
+  const initial = { ...base(), calendar: 'se-telge', peakCount: 5, rateSekPerKw: 125.1 };
+  const v = settings({ demandTariff: initial });
+  v.run('bindTariffSettings(Homey)');
+  const save = (from, gross, net = '') => {
+    v.element('tariffRateFrom').value = from;
+    v.element('tariffRate').value = gross;
+    v.element('tariffRateExVat').value = net;
+    v.element('saveTariff').onclick();
+  };
+  save('', '128.5');
+  assert.equal(v.writes.length, 0);
+  save('2027-01', '128.5', '102.80');
+  save('2028-01', '137.5', '110.02');
+  save('2030-11', '150');
+  assert.equal(v.writes.length, 3);
+  assert.match(v.element('tariffConfigStatus').textContent, /125,1 kr/);
+  assert.match(v.element('tariffRateHistory').children[2].textContent, /2028-01.*110,02/);
+  assert.equal(v.element('tariffRateFrom').value, '');
+  assert.equal(v.element('tariffRateExVat').value, '');
+  const config = structuredClone(v.values.demandTariff);
+  const reopened = settings({ demandTariff: config });
+  reopened.run('bindTariffSettings(Homey)');
+  reopened.element('saveTariff').onclick();
+  assert.deepEqual(reopened.values.demandTariff, config);
+  assert.equal(config.rateSekPerKw, 125.1);
+  assert.equal(config.ratePeriods.length, 3);
+  const file = 'widgets/energy-overview/public/index.html';
+  for (const [month, rate, expected] of [
+    ['2026-12', 125.1, '500,50 kr'],
+    ['2027-12', 128.5, '514,00 kr'],
+    ['2028-01', 137.5, '550,10 kr'],
+    ['2030-03', 137.5, '550,10 kr'],
+    ['2030-11', 150, '600,00 kr'],
+    ['2040-01', 150, '600,00 kr'],
+  ]) {
+    const result = {
+      ...estimate({ ...initial, rateSekPerKw: rate }, month),
+      estimatedSek: 4 * rate,
+    };
+    const w = view(file, { demandTariff: config, demandEstimate: result }, month + '-20T12:00Z');
+    w.run('onHomeyReady(Homey)');
+    assert.equal(w.element('meterSek').textContent, expected, month);
+    assert.equal(
+      w.element('meterState').textContent.includes('Nettopriset är uppskattat'),
+      rate === 150,
+    );
+    w.values.demandEstimate = estimate({ ...initial, rateSekPerKw: 999 }, month);
+    w.refresh();
+    assert.equal(w.element('meterSek').textContent, '–');
+  }
+  assert.deepEqual(initial.ratePeriods, undefined);
 });

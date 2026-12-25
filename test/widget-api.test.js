@@ -103,7 +103,7 @@ test('snapshot excludes credentials, addresses, unknown fields and historical re
   assert.ok(!JSON.stringify(r).includes(secret));
   assert.ok(!JSON.stringify(r).includes('tibberToken'));
 });
-test('invoice pricing applies only within the reference period and tariff', () => {
+test('invoice pricing preserves historical rates and follows the exact Telge winter profile', () => {
   const { tariffKey } = require('../lib/tariff-config');
   const tariff = {
     start: '07:00',
@@ -115,18 +115,68 @@ test('invoice pricing applies only within the reference period and tariff', () =
     peakCount: 5,
     rateSekPerKw: 125.1,
   };
-  const invoice = (month, config = tariff) =>
+  const invoice = (month, config = tariff, averageKw = 1.25) =>
     snapshot({
+      demandTariff: config,
       demandEstimate: {
         month,
         tariffKey: tariffKey(config),
         status: 'provisional',
-        averageKw: 1.25,
+        averageKw,
       },
     }).values.demandEstimate.invoice;
-  assert.equal(invoice('2026-12').grossSek, 156.41);
-  assert.equal(invoice('2027-01'), null);
+  const next = { ...tariff, rateSekPerKw: 128.5 };
+  for (const month of ['2026-11', '2026-12']) {
+    assert.deepEqual(invoice(month), {
+      basisKw: 1.25,
+      rateExVat: 100.1,
+      netSek: 125.13,
+      grossSek: 156.41,
+    });
+    assert.equal(invoice(month, next), null);
+  }
+  for (const month of [
+    '2027-01',
+    '2027-02',
+    '2027-03',
+    '2027-11',
+    '2027-12',
+    '2028-01',
+    '2035-12',
+  ]) {
+    assert.equal(invoice(month), null);
+    assert.deepEqual(invoice(month, next), {
+      basisKw: 1.25,
+      rateExVat: 102.8,
+      netSek: 128.5,
+      grossSek: 160.63,
+    });
+  }
+  for (const month of ['2026-03', '2026-10', '2027-04', '2027-10', '2028-04', '2027-1']) {
+    assert.equal(invoice(month), null);
+    assert.equal(invoice(month, next), null);
+  }
   assert.equal(invoice('2026-12', { ...tariff, rateSekPerKw: 130 }), null);
+  for (const change of [
+    { rateSekPerKw: 102.8 },
+    { calendar: 'none' },
+    { peakCount: 3 },
+    { distinctDays: false },
+    { start: '08:00' },
+    { months: undefined },
+    { weekdays: [1, 2, 3, 4] },
+  ])
+    assert.equal(invoice('2027-01', { ...next, ...change }), null);
+  // Synthetic discriminator: truncation to watts would give 4.234 kW.
+  assert.deepEqual(invoice('2027-01', next, 4.2348), {
+    basisKw: 4.235,
+    rateExVat: 102.8,
+    netSek: 435.36,
+    grossSek: 544.2,
+  });
+  assert.equal(invoice('2027-01', next, 0).grossSek, 0);
+  for (const kw of [-1, null, NaN, Infinity, Number.MAX_SAFE_INTEGER])
+    assert.equal(invoice('2027-01', next, kw), null);
 });
 test('source and settings failures remain explicit', () => {
   const failed = snapshot({}, ['nibeHost', 'demandTariff']);

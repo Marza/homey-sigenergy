@@ -1463,6 +1463,21 @@
                 <input id="tariffRate" type="number" min="0" step="any" class="hy-nostyle" required
               /></label>
               <label class="hy-nostyle"
+                >Nytt pris gäller från (ÅÅÅÅ-MM)
+                <input id="tariffRateFrom" type="month" placeholder="ÅÅÅÅ-MM" class="hy-nostyle"
+              /></label>
+              <label class="hy-nostyle"
+                >Telges effektpris exkl. moms (kr/kW, valfritt)
+                <input id="tariffRateExVat" type="number" min="0.01" step="0.01" class="hy-nostyle"
+              /></label>
+              <p class="sub">
+                Vid prisbyte, ange det nya effektpriset och startmånaden. Priset gäller tills nästa
+                ändring. Effektpris visar priset med senaste startmånad. För Telges vintertariff
+                anger du priset inkl. moms där. Fyll gärna i nettopriset från fakturan. Saknas det
+                uppskattar vi det med 25 % moms.
+              </p>
+              <ul id="tariffRateHistory"></ul>
+              <label class="hy-nostyle"
                 >Urval av toppar
                 <select id="tariffDistinctDays" class="hy-nostyle" required>
                   <option value="">Välj regel från ditt avtal</option>
@@ -2293,7 +2308,7 @@
         if (error) text = 'Sparad tariff kunde inte läsas.';
         else if (tariff) {
           try {
-            TariffConfig.validateTariff(tariff);
+            tariff = TariffConfig.tariffForMonth(tariff, TariffConfig.currentMonth());
             text =
               'Sparad tariff: ' +
               TariffConfig.peakLabel(tariff) +
@@ -2333,6 +2348,33 @@
       function bindTariffSettings(Homey) {
         const input = (id) => document.getElementById(id),
           button = input('saveTariff');
+        let saved;
+        function showRates(tariff) {
+          saved = tariff;
+          const periods = Array.isArray(tariff.ratePeriods) ? tariff.ratePeriods : [];
+          const latest = periods.at(-1) ?? tariff;
+          input('tariffRate').value = Number.isFinite(latest.rateSekPerKw)
+            ? String(latest.rateSekPerKw)
+            : '';
+          input('tariffRateFrom').value = '';
+          input('tariffRateExVat').value = '';
+          const history = input('tariffRateHistory');
+          history.replaceChildren();
+          if (!periods.length) return;
+          const price = (n) => Number(n).toLocaleString('sv-SE', { minimumFractionDigits: 2 });
+          for (const rate of [tariff, ...periods]) {
+            const row = document.createElement('li');
+            row.textContent =
+              (rate?.from ? 'Från ' + rate.from : 'Tidigare') +
+              ' · ' +
+              price(rate?.rateSekPerKw) +
+              ' kr/kW' +
+              (rate?.rateExVat !== undefined
+                ? ' · ' + price(rate.rateExVat) + ' kr/kW exkl. moms'
+                : '');
+            history.appendChild(row);
+          }
+        }
         const months = Array.from({ length: 12 }, (_, i) => i + 1);
         const updateMonths = () =>
           months.forEach((month) => {
@@ -2356,9 +2398,7 @@
             input('tariffPeakCount').value = Number.isFinite(tariff.peakCount)
               ? String(tariff.peakCount)
               : '';
-            input('tariffRate').value = Number.isFinite(tariff.rateSekPerKw)
-              ? String(tariff.rateSekPerKw)
-              : '';
+            showRates(tariff);
             input('tariffDistinctDays').value =
               typeof tariff.distinctDays === 'boolean' ? String(tariff.distinctDays) : '';
             input('tariffCalendar').value = tariff.calendar || 'none';
@@ -2381,17 +2421,27 @@
           }
           let tariff;
           try {
-            tariff = TariffConfig.parseTariffForm({
-              start: input('tariffStart').value,
-              end: input('tariffEnd').value,
-              weekdays: input('tariffWeekdays').value,
-              peakCount: input('tariffPeakCount').value,
-              rateSekPerKw: input('tariffRate').value,
-              distinctDays: input('tariffDistinctDays').value,
-              calendar: input('tariffCalendar').value,
-              allYear: input('tariffAllYear').checked,
-              months: months.filter((month) => input('tariffMonth' + month).checked),
-            });
+            if (
+              input('tariffRateExVat').validity?.badInput ||
+              input('tariffRateFrom').validity?.badInput
+            )
+              throw new Error('Kontrollera startmånad och nettopris.');
+            tariff = TariffConfig.parseTariffForm(
+              {
+                start: input('tariffStart').value,
+                end: input('tariffEnd').value,
+                weekdays: input('tariffWeekdays').value,
+                peakCount: input('tariffPeakCount').value,
+                rateSekPerKw: input('tariffRate').value,
+                rateFrom: input('tariffRateFrom').value,
+                rateExVat: input('tariffRateExVat').value,
+                distinctDays: input('tariffDistinctDays').value,
+                calendar: input('tariffCalendar').value,
+                allYear: input('tariffAllYear').checked,
+                months: months.filter((month) => input('tariffMonth' + month).checked),
+              },
+              saved,
+            );
           } catch (error) {
             input('tariffMessage').textContent = error.message;
             return;
@@ -2401,8 +2451,11 @@
             button.disabled = false;
             input('tariffMessage').textContent = error
               ? error.message
-              : 'Tariffparametrarna sparade. Avgiften uppdateras direkt, scenarier periodiskt. Avtalet är inte verifierat.';
-            if (!error) showTariffStatus(tariff);
+              : 'Tariffparametrarna sparade. Avgiften beräknas med priset för respektive månad. Avtalet är inte verifierat.';
+            if (!error) {
+              showRates(tariff);
+              showTariffStatus(tariff);
+            }
           });
         };
       }

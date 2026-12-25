@@ -1,5 +1,10 @@
 'use strict';
-const { currentMonth, tariffKey } = require('../../lib/tariff-config');
+const {
+  currentMonth,
+  tariffKey,
+  tariffForMonth,
+  isTelgeWinter,
+} = require('../../lib/tariff-config');
 const { diagnostics, backupAdvisory, isFresh } = require('../../lib/source-status');
 const { project, sourceDevice } = require('../../lib/energy/reporting');
 const pick = (value, keys) =>
@@ -18,28 +23,46 @@ function coverage(value) {
     'status',
   ]);
 }
-// The November invoice provides the ex-VAT unit price for this 2026 tariff.
-const telge2026Key = tariffKey({
-  start: '07:00',
-  end: '20:00',
-  weekdays: [1, 2, 3, 4, 5],
-  months: [11, 12, 1, 2, 3],
-  distinctDays: true,
-  peakCount: 5,
-  calendar: 'se-telge',
-  rateSekPerKw: 125.1,
-});
-function invoiceEstimate(result, meanKw) {
+// A dated Homey price stays in force until the next change. Only legacy
+// undated profiles need the historical price references in docs/telge-tariff.md.
+function telgePricing(result, config, meanKw) {
+  let tariff;
+  try {
+    tariff = tariffForMonth(config, result.month);
+  } catch {
+    return { invoice: null };
+  }
   if (
-    result.tariffKey !== telge2026Key ||
-    !['2026-11', '2026-12'].includes(result.month) ||
+    result.tariffKey !== tariffKey(tariff) ||
+    !isTelgeWinter(tariff) ||
+    !tariff.months.includes(Number(result.month.slice(5))) ||
+    !tariff.rateSekPerKw ||
+    result.month < '2026-11'
+  )
+    return { invoice: null };
+  const { rateSekPerKw, rateExVat, rateFrom } = tariff;
+  if (result.month < '2027-01')
+    return { invoice: rateSekPerKw === 125.1 ? invoiceEstimate(10010, meanKw) : null };
+  if ((!rateFrom || rateFrom < '2027-01') && rateSekPerKw === 125.1)
+    return { invoice: null, telgeRateUpdate: { previousYear: 2026, rateSekPerKw: 128.5 } };
+  if (rateExVat !== undefined)
+    return { invoice: invoiceEstimate(Math.round(rateExVat * 100), meanKw) };
+  if (rateSekPerKw === 128.5) return { invoice: invoiceEstimate(10280, meanKw) };
+  if (!rateFrom) return { invoice: null };
+  const invoice = invoiceEstimate(Math.round((rateSekPerKw * 100) / 1.25), meanKw);
+  if (invoice) invoice.derivedRate = true;
+  return { invoice };
+}
+function invoiceEstimate(rateOrePerKw, meanKw) {
+  if (
+    !Number.isSafeInteger(rateOrePerKw) ||
+    rateOrePerKw <= 0 ||
     !Number.isFinite(meanKw) ||
     meanKw < 0
   )
     return null;
-  // Working assumption: round the mean to watts, then the line to öre before VAT.
+  // Provisional: truncation also fits November 2026. Per-line VAT rounding is unverified.
   const watts = Math.round(meanKw * 1000);
-  const rateOrePerKw = 10010;
   const line = watts * rateOrePerKw;
   if (!Number.isSafeInteger(line)) return null;
   const netOre = Math.round(line / 1000);
@@ -50,7 +73,7 @@ function invoiceEstimate(result, meanKw) {
     grossSek: Math.round(netOre * 1.25) / 100,
   };
 }
-function estimate(value, now = Date.now()) {
+function estimate(value, now, config) {
   const result = pick(value, [
     'month',
     'tariffKey',
@@ -87,8 +110,9 @@ function estimate(value, now = Date.now()) {
       selectedPeakCount,
       selectedPeakHours,
       observedAverageKw,
-      invoice: invoiceEstimate(
+      ...telgePricing(
         result,
+        config,
         result.status === 'insufficient-data' ? observedAverageKw : result.averageKw,
       ),
       coverage: coverage(value.coverage),
@@ -166,7 +190,16 @@ function getOverview({ homey }, now = Date.now()) {
       };
     }
   }
-  const tariff = read('demandTariff');
+  const config = read('demandTariff');
+  let tariff = config;
+  if (config?.ratePeriods !== undefined) {
+    try {
+      tariff = tariffForMonth(config, currentMonth(new Date(now)));
+    } catch {
+      errors.push('demandTariff');
+      tariff = null;
+    }
+  }
   const meterState = read('tibberConsumptionArchive') || read('tibberConsumptionHistory');
   const meterEstimate = read('meterDemandEstimate');
   const consumptionSync = read('tibberConsumptionSync');
@@ -181,7 +214,7 @@ function getOverview({ homey }, now = Date.now()) {
       meterState?.configRevision &&
       meterState.configRevision === sourceValues.sourceConfig?.tibber?.revision
         ? {
-            ...estimate(meterEstimate, now),
+            ...estimate(meterEstimate, now, config),
             sync,
           }
         : sync
@@ -207,7 +240,7 @@ function getOverview({ homey }, now = Date.now()) {
       'rateSekPerKw',
       'calendar',
     ]),
-    demandEstimate: estimate(read('demandEstimate'), now),
+    demandEstimate: estimate(read('demandEstimate'), now, config),
   };
   return {
     schema: 2,

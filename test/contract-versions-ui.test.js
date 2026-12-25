@@ -236,3 +236,25 @@ test('failed reload disables version actions until a successful read', async () 
   assert.equal(v.field('publish').disabled, false);
   assert.equal(v.data.costContractTimeline, undefined);
 });
+
+test('publishing a dated contract snapshots the gross price effective on its start date', async () => {
+  const v = view();
+  v.data.demandTariff.ratePeriods = [
+    { from: '2028-01', rateSekPerKw: 140 },
+    { from: '2030-01', rateSekPerKw: 150 },
+  ];
+  await tick();
+  await v.field('refresh').onclick();
+  for (const from of ['2027-12-01', '2028-01-01', '2031-02-01']) {
+    v.field('from').value = from;
+    v.field('date-confirm').checked = true;
+    v.field('components-confirm').checked = true;
+    await v.field('publish').onclick();
+  }
+  const snapshots = v.data.costContractTimeline.entries.map((e) => e.tariff);
+  assert.deepEqual(
+    snapshots.map((t) => t.rateSekPerKw),
+    [40, 140, 150],
+  );
+  assert.ok(snapshots.every((t) => !Object.hasOwn(t, 'ratePeriods')));
+});
