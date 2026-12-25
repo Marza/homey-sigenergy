@@ -1,16 +1,19 @@
 # Telge demand-tariff reference
 
-Checked against Telge Elnät's public pages on **13 November 2026**. This is a dated reference, not an automatically updated tariff feed or confirmation of an individual contract. No preset or rate is installed automatically.
+Checked against Telge Elnät's public pages on **25 December 2026**. The app does not fetch prices or change saved settings automatically.
 
-## Published rules
+## Published rules for a 25 A fuse subscription
 
-Primary sources:
+Telge's household category **Säkring 16 A–63 A** covers this example. The separate apartment tariff does not apply. The dates below refer to the consumption month in Stockholm, regardless of when the bill arrives.
 
-- [Telge Elnät: prices](https://www.telge.se/elnat/priser-abonnemang/elnatspriser/), section **Säkring 16 A–63 A**, prices stated as effective 1 January 2026, including VAT. The page also has a separate apartment tariff effective 1 November 2026; do not apply that category to a fuse subscription.
-- [Telge Elnät: demand charge](https://www.telge.se/elnat/priser-abonnemang/effektavgiften/), including both calculation FAQs.
-- [Swedish public holidays, SFS 1989:253](https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/lag-1989253-om-allmanna-helgdagar_sfs-1989-253/).
+| Published reference months | Saved household price incl. VAT (SEK/kW) | Model price excl. VAT (SEK/kW) | Evidence |
+| --- | ---: | ---: | --- |
+| November–December 2026 | [125.10](https://www.telge.se/elnat/priser-abonnemang/elnatspriser/) | [100.10](https://www.telge.se/foretag/elnat/priser-abonnemang/elnatspriser/) | Effective 1 November. Only the November net line has been compared with an invoice. |
+| January–March and November–December 2027 | [128.50](https://www.telge.se/elnat/priser-abonnemang/elnatspriser-2027/) | [102.80](https://www.telge.se/foretag/elnat/priser-abonnemang/elnatspriser-2027/) | Effective 1 January. The published net price for the same fuse class matches 128.50 / 1.25. No 2027 household invoice has been checked. |
 
-For a **25 A fuse subscription**, within the published 16–63 A category:
+The net price links point to Telge's business tables for comparison. The household table sets the saved rate. In 2026, 100.10 × 1.25 gives 125.125, so deriving the net rate from the displayed household price would change historical results. The 2027 household table also lists a fixed fee of 7,466 SEK/year for 25 A and a transfer fee of 7.50 öre/kWh, both including VAT. The widget estimates only the demand charge.
+
+[Telge's calculation rules](https://www.telge.se/elnat/priser-abonnemang/effektavgiften/) and [Swedish public holidays](https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/lag-1989253-om-allmanna-helgdagar_sfs-1989-253/) give the following profile.
 
 | Parameter | Published rule / configuration |
 | --- | --- |
@@ -19,14 +22,24 @@ For a **25 A fuse subscription**, within the published 16–63 A category:
 | Exclusions | Public holidays, Christmas Eve and New Year's Eve; select `calendar: "se-telge"` |
 | Demand interval | Mean power for each clock hour, not its instantaneous maximum |
 | Peak selection | Mean of the month's five highest eligible hourly values, at most one per day; `peakCount: 5`, `distinctDays: true` |
-| Rate reference | **125.10 SEK/kW per high-load month, including VAT**, published for 2026; verify the applicable invoice/contract before entering `rateSekPerKw: 125.1` |
-| Other bill components | Fixed fee, energy transfer and taxes are outside this demand estimate |
 
-The stored demand estimate multiplies the selected mean by the entered rate. It does **not** add or remove VAT. An excluding-VAT rate gives an excluding-VAT estimate. The rate is user-maintained; this document does not establish prices for 2027 or a different customer category. Apartment customers are outside this reference.
+## Scheduling a price change in Homey
 
-Energy Overview uses an invoice-based display estimate for November and December 2026 when the saved tariff matches all the settings above, including the 125.10 SEK/kW rate. The November invoice shows 100.10 SEK/kW excluding VAT. The widget rounds the selected mean to the nearest 0.001 kW, multiplies by this invoice rate, rounds the net line to öre, then adds 25% VAT and rounds to öre again. The headline shows the mean to two decimals and the estimated fee including VAT. Expand the details to see the three-decimal price basis, net line and observed hours for each source. Before five peaks are available the widget applies the same model to the observed mean and shows how many peaks it used.
+Under **Effektavgift**, enter the new VAT-inclusive **Effektpris**, the first consumption month in **Nytt pris gäller från**, and optionally **Telges effektpris exkl. moms**. Save the tariff. For example, with 125.10 already saved, enter **128.50**, **2027-01** and **102.80**. December keeps its original price. You can schedule the change in advance.
 
-Nearest-watt rounding reproduces the observed November line. Truncation also fits that month, so the rounding rule remains provisional. December assumes the same invoice rate. Other tariff configurations and periods use the saved rate directly.
+Each price stays in effect until the next dated change, including across calendar years. For a later change, enter the new prices and start month in the same fields. Check your agreement each year. Continuing the last saved rate is an assumption about your contract. There is no automatic price feed. The settings list shows the saved periods and the status shows the current price. Saving again with both optional fields blank preserves the schedule. To correct a current or future entry, supply the same start month and both prices again.
+
+The original `demandTariff.rateSekPerKw` applies before the first entry in `ratePeriods`. A new Telge setup with no previous tariff starts in the selected month (defaulting to the current Stockholm month) with zero as the earlier base rate. Each entry contains `from` (YYYY-MM), `rateSekPerKw` and optionally `rateExVat`. Only prices are versioned here. The peak selection rules and calendar must stay the same for historical comparisons.
+
+Both Tibber and local estimates use the unrounded mean times the gross rate for the consumption month. The widget checks that month's tariff key and applies the invoice model only for the exact winter profile. The net price affects display only. Other profiles retain ordinary saved-rate estimates. Publishing a separate cost contract captures the effective gross price on its start date. Existing published versions are unchanged.
+
+The November–December 2026 model keeps its original 100.10 net price for the exact 125.10 profile. The old 125.10 profile carried into 2027 without a new entry shows a price reminder. The known 128.50 profile uses 102.80 by default. For other dated prices, omitting the net price gives a labelled estimate obtained by dividing the gross price by 1.25 and rounding to öre. An explicit net price takes precedence from 2027 onward. Unknown undated prices retain the ordinary calculation.
+
+## Provisional invoice rounding
+
+For each source independently, the widget rounds the mean to the nearest watt, multiplies by the applicable net rate, rounds the net line to öre, applies 25% VAT and rounds to öre again. Half units round up in the model. The two-decimal headline mean is for display only. Expand the details to see the three-decimal basis and the net line. With fewer than five days, the model uses the available peaks and shows the count.
+
+November 2026 also fits truncation to whole watts. The invoice groups VAT across charges, so the rounding of VAT on an individual line remains unverified. A useful next comparison is a month where rounding and truncation predict different net lines. For example, a **synthetic** mean of 4.2348 kW at the 2027 rate gives 435.36 SEK net and 544.20 SEK including VAT when rounded to 4.235 kW. Truncating to 4.234 kW gives 435.26 SEK net. The regression tests pin the model, while Telge's internal measurement precision and rounding order remain uncertain.
 
 The holiday calendar includes the statutory Swedish holidays and the two explicitly named Telge eves. It does not assume that all holiday eves are holidays. Generic configurations remain available without holiday exclusions.
 

@@ -174,3 +174,39 @@ test('an invalid duplicate also invalidates its otherwise complete hour', () => 
   const r = calculateDemandCharge(rows, { ...tariff, peakCount: 1 }, '2026-01', past);
   assert.equal(r.eligibleHours, 0);
 });
+
+test('Telge winter keeps December and January peaks separate across the 2027 rate change', () => {
+  const rows = [
+    ...hour('2026-12-30T09:00Z', 20),
+    ...hour('2026-12-31T09:00Z', 99),
+    ...hour('2027-01-01T09:00Z', 99),
+    ...hour('2027-01-02T09:00Z', 99),
+    ...hour('2027-01-04T05:00Z', 99), // 06:00 Stockholm
+    ...hour('2027-01-04T06:00Z', 8),
+    ...hour('2027-01-04T07:00Z', 7.5),
+    ...hour('2027-01-05T18:00Z', 7),
+    ...hour('2027-01-05T19:00Z', 99), // 20:00 Stockholm
+    ...hour('2027-01-06T09:00Z', 99),
+    ...hour('2027-01-07T09:00Z', 6),
+    ...hour('2027-01-08T09:00Z', 5),
+    ...hour('2027-01-11T09:00Z', 4),
+  ];
+  const nowMs = Date.parse('2027-02-01T00:00Z');
+  const winter = { ...tariff, peakCount: 5 };
+  const january = calculateDemandCharge(rows, { ...winter, rateSekPerKw: 128.5 }, '2027-01', {
+    nowMs,
+  });
+  assert.deepEqual(
+    january.selectedPeaks.map((p) => p.kw),
+    [8, 7, 6, 5, 4],
+  );
+  assert.equal(january.coverage.expectedHours, 19 * 13);
+  assert.equal(january.averageKw, 6);
+  assert.equal(january.estimatedSek, 771);
+  const december = calculateDemandCharge(rows, winter, '2026-12', { nowMs });
+  assert.deepEqual(
+    december.selectedPeaks.map((p) => p.kw),
+    [20],
+  );
+  assert.equal(december.estimatedSek, null);
+});

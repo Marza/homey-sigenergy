@@ -286,6 +286,18 @@ const server = http.createServer((req, res) => {
         await page.evaluate(() => window.syntheticSettings.demandTariff.weekdays),
         [1, 2, 3, 4, 5],
       );
+      await page.locator('#tariffCalendar').selectOption('se-telge');
+      await page.locator('#tariffPeakCount').fill('5');
+      await page.locator('#tariffRate').fill('140');
+      await page.locator('#tariffRateFrom').fill('2032-01');
+      await page.locator('#tariffRateExVat').fill('112');
+      await page.locator('#saveTariff').click();
+      await page.locator('#tariffRateHistory li').last().waitFor();
+      assert.deepEqual(
+        await page.evaluate(() => window.syntheticSettings.demandTariff.ratePeriods),
+        [{ from: '2032-01', rateSekPerKw: 140, rateExVat: 112 }],
+      );
+      assert.match(await page.locator('#tariffRateHistory').innerText(), /2032-01.*112,00/);
       for (const day of [1, 2, 3, 4, 5]) await page.locator('#tariffDay' + day).uncheck();
       const count = await page.evaluate(() => window.syntheticWrites.length);
       await page.locator('#saveTariff').click();

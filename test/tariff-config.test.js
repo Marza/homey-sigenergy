@@ -146,3 +146,77 @@ test('three- and five-peak estimates carry the exact configuration key', () => {
     assert.equal(result.tariffKey, T.tariffKey(config));
   }
 });
+
+test('dated prices reject invalid months, ambiguous order and invalid amounts', () => {
+  const valid = { from: '2028-01', rateSekPerKw: 140, rateExVat: 112 };
+  for (const ratePeriods of [
+    null,
+    {},
+    [null],
+    [valid, valid],
+    [valid, { ...valid, from: '2027-11' }],
+    ...[
+      { from: '2028-13' },
+      { from: '2028-1' },
+      { rateSekPerKw: -1 },
+      { rateSekPerKw: NaN },
+      { rateExVat: 0 },
+      { rateExVat: -1 },
+      { rateExVat: 1.001 },
+      { rateExVat: Infinity },
+      { rateExVat: 141 },
+      { rateExVat: '112' },
+    ].map((change) => [{ ...valid, ...change }]),
+  ])
+    assert.throws(() => T.validateTariff({ ...tariff(), ratePeriods }));
+  assert.throws(
+    () => T.parseTariffForm({ ...form(), rateFrom: valid.from, rateExVat: '80' }),
+    /Telges/,
+  );
+  assert.throws(() => T.tariffForMonth(tariff(), '2028-1'));
+});
+
+test('both meter and inverter calculations resolve price by consumption month, including future winters', () => {
+  const config = {
+    ...tariff(),
+    peakCount: 5,
+    calendar: 'se-telge',
+    rateSekPerKw: 125.1,
+    ratePeriods: [
+      { from: '2027-01', rateSekPerKw: 128.5, rateExVat: 102.8 },
+      { from: '2028-01', rateSekPerKw: 140, rateExVat: 112 },
+      { from: '2031-02', rateSekPerKw: 150 },
+    ],
+  };
+  const saved = structuredClone(config);
+  for (const [month, price] of [
+    ['2026-12', 125.1],
+    ['2027-01', 128.5],
+    ['2027-12', 128.5],
+    ['2028-01', 140],
+    ['2031-01', 140],
+    ['2031-02', 150],
+    ['2042-11', 150],
+  ]) {
+    const meterHours = Array.from({ length: 14 }, (_, i) => ({
+      t: Date.parse(month + '-' + String(i + 1).padStart(2, '0') + 'T09:00Z'),
+      importWh: 2000,
+    }));
+    const slots = meterHours.flatMap(({ t }) =>
+      [0, 1, 2, 3].map((q) => ({ t: t + q * 900000, gridWh: 500, coverageMs: 900000 })),
+    );
+    const nowMs = Date.parse(month + '-20T12:00Z');
+    for (const result of [
+      calculateDemandCharge(slots, config, month, { nowMs }),
+      calculateDemandCharge([], config, month, { nowMs, meterHours }),
+    ]) {
+      assert.equal(result.estimatedSek, 2 * price, month);
+      assert.equal(T.matchesResult(result, config, new Date(nowMs)), true);
+      assert.equal(
+        result.tariffKey,
+        T.tariffKey({ ...config, ratePeriods: undefined, rateSekPerKw: price }),
+      );
+    }
+  }
+  assert.deepEqual(config, saved);
+});

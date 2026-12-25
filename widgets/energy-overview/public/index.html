@@ -252,7 +252,12 @@
               const invoice = r?.invoice;
               const amount =
                 invoice?.grossSek ?? (partial ? partialFee(r) : (r?.estimatedSek ?? null));
-              set(prefix + 'FeeLabel', label + (invoice ? ' inkl. moms' : ''));
+              set(
+                prefix + 'FeeLabel',
+                r?.telgeRateUpdate
+                  ? 'Preliminärt med ' + r.telgeRateUpdate.previousYear + ' års pris'
+                  : label + (invoice ? ' inkl. moms' : ''),
+              );
               set(
                 prefix + 'Kw',
                 r
@@ -265,6 +270,12 @@
               return amount;
             };
             const invoiceText = (r) => {
+              if (r?.telgeRateUpdate)
+                return (
+                  ' · Beräknat med sparat pris. Telges pris från januari 2027 var ' +
+                  decimal(r.telgeRateUpdate.rateSekPerKw, 2) +
+                  ' kr/kW inkl. moms. Kontrollera aktuellt pris i appinställningarna.'
+                );
               const invoice = r?.invoice;
               if (!invoice) return '';
               return (
@@ -274,7 +285,11 @@
                 decimal(invoice.rateExVat, 2) +
                 ' kr/kW ≈ ' +
                 decimal(invoice.netSek, 2) +
-                ' kr exkl. moms. Medlet avrundas till närmaste watt i uppskattningen. Moms 25 %.'
+                ' kr exkl. moms. ' +
+                (invoice.derivedRate
+                  ? 'Nettopriset är uppskattat från priset inklusive moms. '
+                  : '') +
+                'Vi avrundar medlet till närmaste watt och beloppet till ören före och efter 25 % moms. Telges avrundning är inte verifierad.'
               );
             };
             const showPeaks = (id, r) => {
