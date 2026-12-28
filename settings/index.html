@@ -832,9 +832,10 @@
               <p class="field-help">
                 För SMO S40 med programvara 2.4.3 eller senare, registeroffset 0 och Modbus-AUX
                 reserverad för Homey. Nibes tariffspärr stoppar även tillsats och eventuell kyla.
-                Homey kontrollerar att värmebärarpumpen GP10 rapporterar drift och släpper spärren
-                vid nätåterkomst eller förlorad nätstatus. Om anslutningen till Nibe bryts kan
-                spärren behöva släppas lokalt.
+                Homey släpper spärren efter fem minuter med stabil nätanslutning. Vid ett nytt
+                avbrott börjar väntetiden om när nätet återkommer. Om nätstatus saknas eller
+                cirkulationspumpen GP10 inte rapporterar drift försöker Homey släppa spärren direkt.
+                Om anslutningen till Nibe bryts kan spärren behöva släppas lokalt.
               </p>
               <button type="button" id="saveNibe" class="hy-nostyle">
                 Spara Nibe-inställningar
@@ -2028,6 +2029,8 @@
             standby: 'I beredskap. Ingen bekräftad ödrift.',
             waiting: 'Ödrift upptäckt. Väntar på fem sammanhängande minuter.',
             blocked: 'Nibe bekräftar aktiv tariffspärr och rapporterar GP10 i drift.',
+            restoring:
+              'Nätet är tillbaka. Spärren ligger kvar tills nätet varit stabilt i fem minuter.',
             busy: 'Modbus-AUX används redan. Kontrollera den befintliga funktionen.',
             'pump-off': 'Väntar på driftindikering från cirkulationspump GP10.',
             inhibited: 'Spärrförsöket avbröts. Kontrollera GP10 och AUX i Nibe.',

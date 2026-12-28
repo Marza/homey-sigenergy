@@ -75,9 +75,89 @@ test('requires opt-in and five minutes of actual uninterrupted island observatio
   assert.deepEqual(f.operations, ['select', 'block']);
   await f.app.tick();
   assert.equal(f.settings.get('nibeIslandStatus').state, 'blocked');
-  f.observe(620000, 0);
+  for (let t = 620000; t < 920000; t += 10000) {
+    f.observe(t, 0);
+    await f.app.tick();
+    assert.equal(f.settings.get('nibeIslandStatus').state, 'restoring');
+    assert.deepEqual(f.operations, ['select', 'block']);
+  }
+  f.observe(920000, 0);
   await f.app.tick();
   assert.deepEqual(f.operations, ['select', 'block', 'release', 'restore']);
+  assert.equal(f.settings.get('nibeIslandStatus').state, 'standby');
+});
+test('a renewed outage keeps the confirmed block and restarts the full grid wait', async () => {
+  const f = fixture();
+  f.enable();
+  f.island();
+  await f.app.tick();
+  for (let t = 310000; t < 610000; t += 10000) {
+    f.observe(t, 0);
+    await f.app.tick();
+  }
+  f.observe(610000, 2);
+  await f.app.tick();
+  assert.equal(f.settings.get('nibeIslandStatus').state, 'blocked');
+  for (let t = 620000; t < 920000; t += 10000) {
+    f.observe(t, 0);
+    await f.app.tick();
+  }
+  assert.deepEqual(f.operations, ['select', 'block']);
+  f.observe(920000, 0);
+  await f.app.tick();
+  assert.deepEqual(f.operations, ['select', 'block', 'release', 'restore']);
+});
+test('restoration still checks GP10, usable grid status, ownership and opt-in', async () => {
+  for (const cause of ['pump', 'unknown', 'stale', 'gap', 'disable', 'stop', 'manual']) {
+    const f = fixture();
+    f.enable();
+    f.island();
+    await f.app.tick();
+    f.observe(310000, 0);
+    await f.app.tick();
+    assert.equal(f.aux.active, 1);
+    if (cause === 'pump') f.aux.pump = false;
+    if (cause === 'unknown') f.observe(320000, null);
+    if (cause === 'stale') f.settings.set('usable', false);
+    if (cause === 'gap') f.observe(350000, 1);
+    if (cause === 'disable') f.settings.delete('nibeIslandEndpoint');
+    if (cause === 'manual') f.aux.active = 0;
+    if (cause === 'stop') await f.app.stop();
+    else await f.app.tick();
+    assert.equal(f.settings.get('nibeIslandOwner'), null, cause);
+    assert.deepEqual(
+      f.operations,
+      cause === 'manual'
+        ? ['select', 'block', 'restore']
+        : ['select', 'block', 'release', 'restore'],
+      cause,
+    );
+    if (cause === 'manual' || cause === 'pump') {
+      f.aux.pump = true;
+      for (let t = 320000; t <= 620000; t += 10000) f.observe(t, 1);
+      await f.app.tick();
+      assert.equal(f.settings.get('nibeIslandStatus').state, 'inhibited');
+      assert.equal(f.aux.active, 0);
+    }
+  }
+});
+test('a brief return between checks does not interrupt an owned block or start a new one', async () => {
+  const f = fixture();
+  f.enable();
+  f.island();
+  await f.app.tick();
+  f.observe(310000, 0);
+  f.observe(320000, 1);
+  await f.app.tick();
+  assert.equal(f.settings.get('nibeIslandStatus').state, 'blocked');
+  assert.deepEqual(f.operations, ['select', 'block']);
+  const inactive = fixture();
+  inactive.enable();
+  inactive.island();
+  inactive.observe(310000, 0);
+  await inactive.app.tick();
+  assert.equal(inactive.settings.get('nibeIslandStatus').state, 'standby');
+  assert.deepEqual(inactive.operations, []);
 });
 test('failed polls, gaps, rollback, unknown or stale plant status cannot authorize writes', async () => {
   for (const interrupt of [
