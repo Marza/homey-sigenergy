@@ -28,6 +28,7 @@ const server = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/javascript');
     // The host CSS arrives after the app CSS, before onHomeyReady, like the SDK.
     const initial = {
+      nibeIslandStatus: { state: 'restoring', at: Date.now() },
       householdImportLimits: { importLimitKW: 17.3, mainFuseA: 25 },
       costContract: {
         schema: 2,
@@ -147,6 +148,11 @@ const server = http.createServer((req, res) => {
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
       await page.waitForFunction(() => window.appReady);
       assert.equal(await page.locator('link').last().getAttribute('href'), '/host.css');
+      await page.locator('#tab-diagnostics').click();
+      await page
+        .locator('#nibeIslandDiagnostic')
+        .filter({ hasText: 'Spärren ligger kvar' })
+        .waitFor();
       await page.locator('#tab-forecast').click();
       await page.waitForSelector('#forecast-chart svg');
       assert.equal(await page.locator('#forecast-total').innerText(), '24 kWh');
